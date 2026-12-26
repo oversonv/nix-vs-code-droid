@@ -42,7 +42,9 @@ jobs:
           name: nix-on-droid
 
       - name: Build bootstrap zip
-        run: nix build ./nix-build#bootstrapZip-aarch64 --impure
+        # Print derivation output so a failed nested dependency leaves its
+        # actual builder error in the Actions log.
+        run: nix build ./nix-build#bootstrapZip-aarch64 --impure --show-trace --print-build-logs
 
       # Upstream bootstrap-zip.nix writes $out/bootstrap-<arch> (no .zip
       # suffix), so the result symlink points at a directory holding
