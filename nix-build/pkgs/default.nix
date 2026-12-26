@@ -20,12 +20,14 @@ let
   # itself so Nix resolves its LLVM dependency through this override. A shallow
   # attrset replacement leaves the original static LLVM derivation unchanged.
   pkgsStaticNoChecks = pkgs.pkgsStatic.extend (final: prev: {
-    llvmPackages_17 = prev.llvmPackages_17 // {
-      llvm = prev.llvmPackages_17.llvm.overrideAttrs (_: {
+    llvmPackages_17 = prev.llvmPackages_17.extend (llvmFinal: llvmPrev: {
+      # `llvm` is only an alias; Nix depends on the actual `libllvm` derivation.
+      libllvm = llvmPrev.libllvm.overrideAttrs (_: {
         doCheck = false;
         doInstallCheck = false;
       });
-    };
+      llvm = llvmFinal.libllvm;
+    });
     nix = prev.nix.overrideAttrs (_: {
       doCheck = false;
       doInstallCheck = false;
