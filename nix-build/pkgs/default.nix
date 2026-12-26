@@ -14,32 +14,23 @@
 let
   nativeSystem = if _nativeSystem == null then system else _nativeSystem;
 
-  # Nix and its LLVM dependency are used only as bootstrap tools here.
-  # Disable their upstream test suites in this build context: the LLVM suite
-  # builds thousands of test binaries and runs tens of thousands of tests.
-  pkgs = import nixpkgs {
-    system = nativeSystem;
-    overlays = [
-      (final: prev: {
-        llvmPackages_17 = prev.llvmPackages_17 // {
-          llvm = prev.llvmPackages_17.llvm.overrideAttrs (_: {
-            doCheck = false;
-            doInstallCheck = false;
-          });
-        };
-      })
-    ];
-  };
+  pkgs = import nixpkgs { system = nativeSystem; };
 
-  # Nixpkgs' static Nix package runs functional install checks that expect a
-  # complete test environment. We only need nix-store as a host-side tool for
-  # bootstrap DB setup; those checks fail with Error 127 on the arm runner.
-  pkgsStaticNoChecks = pkgs.pkgsStatic // {
-    nix = pkgs.pkgsStatic.nix.overrideAttrs (_: {
+  # Nix and LLVM are bootstrap tools only. Extend the *static* package set
+  # itself so Nix resolves its LLVM dependency through this override. A shallow
+  # attrset replacement leaves the original static LLVM derivation unchanged.
+  pkgsStaticNoChecks = pkgs.pkgsStatic.extend (final: prev: {
+    llvmPackages_17 = prev.llvmPackages_17 // {
+      llvm = prev.llvmPackages_17.llvm.overrideAttrs (_: {
+        doCheck = false;
+        doInstallCheck = false;
+      });
+    };
+    nix = prev.nix.overrideAttrs (_: {
       doCheck = false;
       doInstallCheck = false;
     });
-  };
+  });
 
   nixDirectory = callPackage ./nix-directory.nix {
     inherit system;
