@@ -14,7 +14,22 @@
 let
   nativeSystem = if _nativeSystem == null then system else _nativeSystem;
 
-  pkgs = import nixpkgs { system = nativeSystem; };
+  # Nix and its LLVM dependency are used only as bootstrap tools here.
+  # Disable their upstream test suites in this build context: the LLVM suite
+  # builds thousands of test binaries and runs tens of thousands of tests.
+  pkgs = import nixpkgs {
+    system = nativeSystem;
+    overlays = [
+      (final: prev: {
+        llvmPackages_17 = prev.llvmPackages_17 // {
+          llvm = prev.llvmPackages_17.llvm.overrideAttrs (_: {
+            doCheck = false;
+            doInstallCheck = false;
+          });
+        };
+      })
+    ];
+  };
 
   # Nixpkgs' static Nix package runs functional install checks that expect a
   # complete test environment. We only need nix-store as a host-side tool for
