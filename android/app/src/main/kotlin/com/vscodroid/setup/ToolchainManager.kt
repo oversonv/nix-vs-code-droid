@@ -174,9 +174,7 @@ class ToolchainManager(internal val context: Context) {
          * Environment a toolchain's manifest carries today and an install made by an
          * earlier build does not, by toolchain name.
          */
-        private val ENV_BACKFILL = mapOf(
-            "ruby" to mapOf("RUBYOPT" to "-rrubygems"),
-        )
+        private val ENV_BACKFILL = mapOf<String, Map<String, String>>()
 
         /**
          * The most arguments an exec-table row can carry after its target.
@@ -1133,15 +1131,6 @@ class ToolchainManager(internal val context: Context) {
                     changed = true
                 }
             }
-            val legacyGemPath = "\$HOME/.gem/ruby:\$FILESDIR/usr/lib/ruby/gems"
-            if (entry.optString("name") == "ruby" && env.optString("GEM_PATH") == legacyGemPath) {
-                val rubyLib = env.optString("RUBYLIB").substringBefore(':')
-                val abi = rubyLib.removePrefix("\$FILESDIR/usr/lib/ruby/")
-                if (abi != rubyLib && Regex("""\d+\.\d+\.\d+""").matches(abi)) {
-                    env.put("GEM_PATH", "$legacyGemPath/$abi")
-                    changed = true
-                }
-            }
         }
         return changed
     }
@@ -1230,7 +1219,15 @@ internal const val SPACE_BUFFER = 50_000_000L
  * Toolchains no longer offered, against the space each still occupies on a
  * device that installed one before it was withdrawn.
  */
-internal val RETIRED_TOOLCHAINS = mapOf("go" to 179_000_000L)
+internal val RETIRED_TOOLCHAINS = mapOf(
+    "go" to 179_000_000L,
+    "ruby" to 41_000_000L,
+    "java" to 192_000_000L,
+    "cpp" to 280_000_000L,
+    "codex" to 395_000_000L,
+)
+
+data class ToolchainDownloadProgress(val transferId: Long, val percent: Int)
 
 /**
  * Emits a bash wrapper line for an ELF toolchain binary into `toolchain-env.sh`.

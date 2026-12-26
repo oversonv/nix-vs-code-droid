@@ -8,7 +8,7 @@ import android.webkit.WebViewClient
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.vscodroid.ToolchainActivity
+import com.vscodroid.TestHostActivity
 import com.vscodroid.webview.VSCodroidWebView
 import java.io.File
 import java.io.FilterOutputStream
@@ -58,7 +58,7 @@ class WebViewVisualArrowInstrumentedTest {
         check(steps.mkdir()) { "checkpoint directory must be fresh" }
         lateinit var baseline: JSONObject
 
-        ActivityScenario.launch(ToolchainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(TestHostActivity::class.java).use { scenario ->
             try {
                 checkpoint("host", "Install the baseline fixture")
                 baseline = exercise(scenario, case, guarded = false)
@@ -81,7 +81,7 @@ class WebViewVisualArrowInstrumentedTest {
     }
 
     private fun exercise(
-        scenario: ActivityScenario<ToolchainActivity>,
+        scenario: ActivityScenario<TestHostActivity>,
         case: Case,
         guarded: Boolean,
     ): JSONObject {
@@ -149,7 +149,7 @@ class WebViewVisualArrowInstrumentedTest {
         return measured
     }
 
-    private fun evaluate(scenario: ActivityScenario<ToolchainActivity>, script: String): Pending {
+    private fun evaluate(scenario: ActivityScenario<TestHostActivity>, script: String): Pending {
         val pending = Pending()
         scenario.onActivity {
             webView.evaluateJavascript(script) {
@@ -177,7 +177,7 @@ class WebViewVisualArrowInstrumentedTest {
             val copied = AtomicReference<Bitmap>()
             val copyResult = AtomicReference<Int>()
             instrumentation.runOnMainSync {
-                val window = (webView.context as ToolchainActivity).window
+                val window = (webView.context as TestHostActivity).window
                 val decor = window.decorView
                 copied.set(Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888))
                 webView.postVisualStateCallback(step.toLong(), object : WebView.VisualStateCallback() {

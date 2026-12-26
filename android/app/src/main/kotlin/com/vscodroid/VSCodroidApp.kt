@@ -15,7 +15,7 @@ class VSCodroidApp : Application() {
         super.onCreate()
         Logger.init(this)
         CrashReporter.init(this)
-        runCatching { WebView.setDataDirectorySuffix("vscodroid_bionic") }
+        runCatching { WebView.setDataDirectorySuffix("vscodroid_nixos") }
             .onFailure { Logger.e("VSCodroidApp", "WebView suffix failed", it) }
 
         // Pre-warm: loading the Chromium library is the slowest part of
@@ -55,7 +55,7 @@ class VSCodroidApp : Application() {
     }
 
     companion object {
-        const val NOTIFICATION_CHANNEL_ID = "vscodroid_bionic_server"
+        const val NOTIFICATION_CHANNEL_ID = "vscodroid_nixos_server"
         const val NOTIFICATION_ID = 1
     }
 }

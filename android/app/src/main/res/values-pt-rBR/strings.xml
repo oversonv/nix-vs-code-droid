@@ -200,11 +200,6 @@
     <string name="trusted_folders_unchecked">%1$s (links não verificados)</string>
 
     <!-- Toolchain picker (first-run) -->
-    <string name="picker_title">Em que você programa?</string>
-    <string name="picker_subtitle">Opcional. Toque e segure o ícone do app para adicionar ou remover depois.</string>
-    <string name="picker_included">Node.js, Python e Git já estão incluídos.</string>
-    <string name="picker_continue">Continuar</string>
-    <string name="picker_skip">Pular</string>
 
     <!-- Toolchain download progress -->
     <string name="progress_title">Instalando toolchains\u2026</string>
@@ -247,7 +242,6 @@
     <!-- Shown on the splash screen when Install or Retry was tapped on the Toolchains screen while this
          build's setup had not finished. The tap goes to the splash screen, which runs setup, and the
          install is not carried over, so the person is told to wait for setup and install again. -->
-    <string name="toolchain_install_after_setup">Aguarde o fim da configuração e instale de novo.</string>
     <string name="progress_cancel">Cancelar</string>
     <string name="progress_retry">Repetir</string>
 
@@ -486,10 +480,6 @@
          needs: its programs start only through the exec interceptor the terminal
          preloads, so LD_PRELOAD has to be left alone. The variable name and the
          command names are literal and stay as they are. -->
-    <string name="toolchain_ruby_description">Ruby com irb, gem, bundler</string>
-    <string name="toolchain_java_description">OpenJDK 25 (javac, jar, jshell)</string>
-    <string name="toolchain_cpp_description">C e C++ (clang, lld, clangd). Precisa do interceptador de exec do terminal: não funciona com LD_PRELOAD definido como null.</string>
-    <string name="toolchain_codex_description">Mecanismo do agente Codex para a extensão Codex e o comando codex</string>
 
     <!-- The checkmark on a selected toolchain card. It is an ImageView with no
          text, so this is the whole of what a screen reader has to announce it. -->

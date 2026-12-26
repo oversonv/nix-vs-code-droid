@@ -1286,20 +1286,16 @@ class AndroidBridge(
     // -- Toolchain Settings --
 
     /**
-     * Opens the ToolchainActivity settings screen for managing toolchains.
+     * No-op: the toolchains screen and every pack it managed were removed.
+     * Kept as a bridge entry point so the injected page relay that still
+     * dispatches `openToolchainSettings` (MainActivityPageScripts, outside
+     * this change) compiles and does nothing, rather than opening a screen
+     * that no longer exists.
      */
     @JavascriptInterface
     fun openToolchainSettings(authToken: String) {
         if (!security.validateToken(authToken)) return
-        Logger.i(tag, "Opening toolchain settings")
-        showToolchainSettings()
-    }
-
-    /** The navigation on its own, so a non-bridge caller can reach it too. */
-    private fun showToolchainSettings() {
-        val intent = Intent(context, com.vscodroid.ToolchainActivity::class.java)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        Logger.i(tag, "Toolchain settings requested; no toolchains are offered by this build")
     }
 
     // -- All files access --
@@ -1445,8 +1441,7 @@ class AndroidBridge(
             return
         }
         Logger.w(tag, "Pack $packName needs confirmation and this bridge has no Activity; " +
-            "opening the toolchain screen so the download is not stuck out of sight")
-        showToolchainSettings()
+            "no toolchain screen exists to ask from, so the download is not shown")
     }
 
     /**

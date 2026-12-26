@@ -10,7 +10,7 @@ import android.webkit.WebViewClient
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.vscodroid.ToolchainActivity
+import com.vscodroid.TestHostActivity
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -560,7 +560,7 @@ class CrossPortLoopbackWebViewTest {
         awaitBlock: () -> Unit,
     ) {
         var webView: WebView? = null
-        ActivityScenario.launch(ToolchainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(TestHostActivity::class.java).use { scenario ->
             var testFailure: Throwable? = null
             try {
                 scenario.onActivity { activity ->

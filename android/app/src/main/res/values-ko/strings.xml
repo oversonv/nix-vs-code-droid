@@ -200,11 +200,6 @@
     <string name="trusted_folders_unchecked">%1$s (링크 확인 안 됨)</string>
 
     <!-- Toolchain picker (first-run) -->
-    <string name="picker_title">어떤 언어로 개발하시나요?</string>
-    <string name="picker_subtitle">선택 사항입니다. 나중에 앱 아이콘을 길게 눌러 추가하거나 제거할 수 있습니다.</string>
-    <string name="picker_included">Node.js, Python, Git은 이미 포함되어 있습니다.</string>
-    <string name="picker_continue">계속</string>
-    <string name="picker_skip">건너뛰기</string>
 
     <!-- Toolchain download progress -->
     <string name="progress_title">툴체인 설치 중\u2026</string>
@@ -247,7 +242,6 @@
     <!-- Shown on the splash screen when Install or Retry was tapped on the Toolchains screen while this
          build's setup had not finished. The tap goes to the splash screen, which runs setup, and the
          install is not carried over, so the person is told to wait for setup and install again. -->
-    <string name="toolchain_install_after_setup">초기 설정이 끝날 때까지 기다린 후 다시 설치하세요.</string>
     <string name="progress_cancel">취소</string>
     <string name="progress_retry">다시 시도</string>
 
@@ -472,10 +466,6 @@
          needs: its programs start only through the exec interceptor the terminal
          preloads, so LD_PRELOAD has to be left alone. The variable name and the
          command names are literal and stay as they are. -->
-    <string name="toolchain_ruby_description">Ruby와 irb, gem, bundler</string>
-    <string name="toolchain_java_description">OpenJDK 25 (javac, jar, jshell)</string>
-    <string name="toolchain_cpp_description">C 및 C++ (clang, lld, clangd). 터미널의 exec 인터셉터가 필요하며 LD_PRELOAD를 null로 설정하면 동작하지 않습니다.</string>
-    <string name="toolchain_codex_description">Codex 확장과 codex 명령을 위한 Codex 에이전트 엔진</string>
 
     <!-- The checkmark on a selected toolchain card. It is an ImageView with no
          text, so this is the whole of what a screen reader has to announce it. -->

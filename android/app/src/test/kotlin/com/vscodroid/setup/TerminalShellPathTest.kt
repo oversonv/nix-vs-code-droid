@@ -92,7 +92,22 @@ class TerminalShellPathTest {
     inner class ShellVariableTest {
 
         @Test
-        fun `SHELL names something called bash, not the library behind it`() {
+        fun `SHELL names the nix login when a nix bootstrap is installed`() {
+            val prefix = File(tempDir, "usr")
+            File(prefix, "bin").mkdirs()
+            File(prefix, "bin/login").writeText("")
+
+            val shell = Environment.buildProcessEnvironment(context, 1234)["SHELL"]
+
+            assertTrue(shell != null && shell.isNotEmpty(), "SHELL must be set")
+            assertEquals(
+                "login", File(shell!!).name,
+                "with a nix bootstrap the terminal enters through its login script; got $shell"
+            )
+        }
+
+        @Test
+        fun `SHELL names something called bash when no nix bootstrap is installed`() {
             bundleBash()
 
             val shell = Environment.buildProcessEnvironment(context, 1234)["SHELL"]
@@ -121,7 +136,21 @@ class TerminalShellPathTest {
     inner class TerminalProfileTest {
 
         @Test
-        fun `the profile path names something called bash`() {
+        fun `the nix profile path names the bootstrap login`() {
+            val prefix = File(tempDir, "usr")
+            File(prefix, "bin").mkdirs()
+            File(prefix, "bin/login").writeText("")
+            createDefaultSettings()
+
+            val path = profilePath()
+            assertEquals(
+                "login", File(path).name,
+                "with a nix bootstrap the default profile enters through login; got $path"
+            )
+        }
+
+        @Test
+        fun `the profile path names something called bash without a nix bootstrap`() {
             bundleBash()
             createDefaultSettings()
 
@@ -156,14 +185,18 @@ class TerminalShellPathTest {
             assertTrue(settings.isFile, "no settings file was written at $settings")
             val text = settings.readText()
 
-            // Scoped to the profiles block: `path` appears under other keys, and
-            // matching the first one anywhere in the file would pass or fail for
-            // reasons unrelated to the terminal.
+            // Scoped to the nix profile block when present (the default
+            // profile in a Nix install), else the profiles block: `path`
+            // appears under other keys, and matching the first one anywhere
+            // in the file would pass or fail for reasons unrelated to the
+            // terminal.
             val profiles = text.substringAfter("\"terminal.integrated.profiles.linux\"", "")
             assertTrue(profiles.isNotEmpty(), "the terminal profile block is missing")
-            return Regex("\"path\"\\s*:\\s*\"([^\"]+)\"").find(profiles)
+            val nixBlock = Regex("\"nix\"\\s*:\\s*\\{([^{}]*)\\}").find(profiles)?.groupValues?.get(1)
+            val scope = nixBlock ?: profiles
+            return Regex("\"path\"\\s*:\\s*\"([^\"]+)\"").find(scope)
                 ?.groupValues?.get(1)
-                ?: error("the bash profile has no path; block was: ${profiles.take(200)}")
+                ?: error("the terminal profile has no path; block was: ${profiles.take(200)}")
         }
     }
 }

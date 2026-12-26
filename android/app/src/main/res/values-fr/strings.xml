@@ -200,11 +200,6 @@
     <string name="trusted_folders_unchecked">%1$s (liens non vérifiés)</string>
 
     <!-- Toolchain picker (first-run) -->
-    <string name="picker_title">Dans quel langage codez-vous ?</string>
-    <string name="picker_subtitle">Facultatif. Appuyez de manière prolongée sur l\'icône de l\'application pour en ajouter ou en supprimer plus tard.</string>
-    <string name="picker_included">Node.js, Python et Git sont déjà inclus.</string>
-    <string name="picker_continue">Continuer</string>
-    <string name="picker_skip">Ignorer</string>
 
     <!-- Toolchain download progress -->
     <string name="progress_title">Installation des chaînes d\'outils\u2026</string>
@@ -247,7 +242,6 @@
     <!-- Shown on the splash screen when Install or Retry was tapped on the Toolchains screen while this
          build's setup had not finished. The tap goes to the splash screen, which runs setup, and the
          install is not carried over, so the person is told to wait for setup and install again. -->
-    <string name="toolchain_install_after_setup">Attendez la fin de la configuration, puis installez de nouveau.</string>
     <string name="progress_cancel">Annuler</string>
     <string name="progress_retry">Réessayer</string>
 
@@ -486,10 +480,6 @@
          needs: its programs start only through the exec interceptor the terminal
          preloads, so LD_PRELOAD has to be left alone. The variable name and the
          command names are literal and stay as they are. -->
-    <string name="toolchain_ruby_description">Ruby avec irb, gem, bundler</string>
-    <string name="toolchain_java_description">OpenJDK 25 (javac, jar, jshell)</string>
-    <string name="toolchain_cpp_description">C et C++ (clang, lld, clangd). Nécessite l\'intercepteur d\'exec du terminal : ne fonctionne pas si LD_PRELOAD est défini sur null.</string>
-    <string name="toolchain_codex_description">Moteur de l\'agent Codex pour l\'extension Codex et la commande codex</string>
 
     <!-- The checkmark on a selected toolchain card. It is an ImageView with no
          text, so this is the whole of what a screen reader has to announce it. -->

@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
  * A rename replaces whatever stands at the new name, and a look at the name before it leaves a
  * moment in which an entry made there is lost. The call that refuses a taken name instead,
  * renameat2 with RENAME_NOREPLACE, is not among the ones a Kotlin program has, so it is made by
- * a program of the app's own, `libmove-noreplace.so` (`scripts/move-noreplace.c`).
+ * a program of the app's own, `libmove-noreplace.so` (`scripts/vscodroid-shims/move-noreplace.c`).
  */
 internal object ExclusiveMove {
     private const val TAG = "ExclusiveMove"
@@ -22,7 +22,7 @@ internal object ExclusiveMove {
     // second: eight moves took 0.74 s on an API 29 and an API 33 emulator.
     private const val POLL_MILLIS = 2L
 
-    /** The helper's exit status for a taken name; `scripts/move-noreplace.c` says why not 1. */
+    /** The helper's exit status for a taken name; `scripts/vscodroid-shims/move-noreplace.c` says why not 1. */
     internal const val TAKEN_STATUS = 73
 
     // How java.nio prints the identity of a file on Linux: the device in hexadecimal, the inode

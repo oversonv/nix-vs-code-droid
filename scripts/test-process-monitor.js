@@ -779,7 +779,7 @@ function run(tmp, proc, signals) {
     }
 
     // The main Android process is not a phantom and must not reach the tree.
-    writeProc(proc, 1100, ['com.vscodroid.debug']);
+    writeProc(proc, 1100, ['vscodroid.nixos.debug']);
     // Zygote leaves the app's cmdline padded with NULs well past the one that ends the name.
     writeProc(proc, 1101, ['com.vscodroid'], { padding: 65 });
     // Another app's process, same device, different uid.

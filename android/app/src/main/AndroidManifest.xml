@@ -54,7 +54,7 @@
 
          The reading to take, with the package the build actually installs
          (debug adds a .debug suffix):
-           adb shell dumpsys meminfo com.vscodroid.bionic -d | grep -A4 'App Summary'
+           adb shell dumpsys meminfo vscodroid.nixos -d | grep -A4 'App Summary'
          The renderer is a separate process and is not the subject here. -->
     <application
         android:name=".VSCodroidApp"
@@ -75,7 +75,7 @@
 
         <provider
             android:name=".storage.BionicDocumentsProvider"
-            android:authorities="com.vscodroid.bionic.documents"
+            android:authorities="vscodroid.nixos.documents"
             android:enabled="true"
             android:exported="true"
             android:grantUriPermissions="true"
@@ -177,14 +177,14 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.VSCodroid">
 
-            <!-- Extension callback relay: vscodroidbionic://callback?data=... -->
+            <!-- Extension callback relay: vscodroid://callback?data=... -->
             <!-- Bridges localStorage gap between Chrome (callback.html) and WebView -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="vscodroidbionic" android:host="callback" />
+                <data android:scheme="vscodroid" android:host="callback" />
             </intent-filter>
 
             <!-- No VIEW filter for file:// or content:// here, and that is deliberate.
@@ -203,13 +203,6 @@
                  dropping edits would not be. Folders still open through the SAF
                  picker, which does have the sync engine that makes write-back work. -->
         </activity>
-
-        <!-- Toolchain settings: manage on-demand language toolchains -->
-        <activity
-            android:name=".ToolchainActivity"
-            android:exported="false"
-            android:parentActivityName=".MainActivity"
-            android:theme="@style/Theme.VSCodroid" />
 
         <!-- Node.js server service: runs the Code - OSS server locally -->
         <service

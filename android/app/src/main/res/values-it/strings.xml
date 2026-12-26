@@ -200,11 +200,6 @@
     <string name="trusted_folders_unchecked">%1$s (collegamenti non verificati)</string>
 
     <!-- Toolchain picker (first-run) -->
-    <string name="picker_title">Con cosa programmi?</string>
-    <string name="picker_subtitle">Facoltativo. Tocca e tieni premuta l\'icona dell\'app per aggiungerle o rimuoverle in seguito.</string>
-    <string name="picker_included">Node.js, Python e Git sono già inclusi.</string>
-    <string name="picker_continue">Continua</string>
-    <string name="picker_skip">Ignora</string>
 
     <!-- Toolchain download progress -->
     <string name="progress_title">Installazione delle toolchain\u2026</string>
@@ -247,7 +242,6 @@
     <!-- Shown on the splash screen when Install or Retry was tapped on the Toolchains screen while this
          build's setup had not finished. The tap goes to the splash screen, which runs setup, and the
          install is not carried over, so the person is told to wait for setup and install again. -->
-    <string name="toolchain_install_after_setup">Attendi la fine della configurazione, poi installa di nuovo.</string>
     <string name="progress_cancel">Annulla</string>
     <string name="progress_retry">Riprova</string>
 
@@ -486,10 +480,6 @@
          needs: its programs start only through the exec interceptor the terminal
          preloads, so LD_PRELOAD has to be left alone. The variable name and the
          command names are literal and stay as they are. -->
-    <string name="toolchain_ruby_description">Ruby con irb, gem, bundler</string>
-    <string name="toolchain_java_description">OpenJDK 25 (javac, jar, jshell)</string>
-    <string name="toolchain_cpp_description">C e C++ (clang, lld, clangd). Richiede l\'interceptor exec del terminale: non funziona con LD_PRELOAD impostato su null.</string>
-    <string name="toolchain_codex_description">Motore dell\'agente Codex per l\'estensione Codex e il comando codex</string>
 
     <!-- The checkmark on a selected toolchain card. It is an ImageView with no
          text, so this is the whole of what a screen reader has to announce it. -->

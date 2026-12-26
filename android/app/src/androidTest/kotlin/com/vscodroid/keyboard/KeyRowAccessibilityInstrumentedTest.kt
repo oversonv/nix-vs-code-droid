@@ -13,7 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.vscodroid.R
-import com.vscodroid.ToolchainActivity
+import com.vscodroid.TestHostActivity
 import org.junit.runner.RunWith
 import java.util.Locale
 
@@ -72,14 +72,14 @@ class KeyRowAccessibilityInstrumentedTest {
      * the trackpad cases passed before any of this existed, and it is exactly
      * the accident this removes.
      *
-     * [ToolchainActivity] hosts it: the only activity here that neither runs
+     * [TestHostActivity] hosts it: a bare activity that neither runs
      * first-run setup nor waits on the editor server.
      */
     private fun <T : android.view.View> inWindow(
         create: (android.content.Context) -> T,
         body: (view: T, node: () -> AccessibilityNodeInfo) -> Unit,
     ) {
-        ActivityScenario.launch(ToolchainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(TestHostActivity::class.java).use { scenario ->
             lateinit var view: T
             scenario.onActivity { activity ->
                 view = create(activity)

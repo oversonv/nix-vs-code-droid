@@ -377,8 +377,13 @@ internal fun FirstRunSetup.writeDefaultSettings(): Boolean {
     val defaults = """
         {
             "vscodroid.layout.compactScreen": ${isCompactScreen()},
-            "terminal.integrated.defaultProfile.linux": "bash",
+            "terminal.integrated.defaultProfile.linux": "nix",
             "terminal.integrated.profiles.linux": {
+                "nix": {
+                    "path": "${Environment.getTerminalShellPath(context)}",
+                    "args": [],
+                    "icon": "terminal-bash"
+                },
                 "bash": {
                     "path": "${Environment.getTerminalShellPath(context)}",
                     "args": [],
@@ -477,6 +482,15 @@ internal fun FirstRunSetup.writeDefaultSettings(): Boolean {
  */
 private val LEGACY_BASH_PROFILE_PATH = Regex(
     """("terminal\.integrated\.profiles\.linux"\s*:\s*\{\s*"bash"\s*:\s*\{[^{}]*?"path"\s*:\s*)"/data/app/[^"]*["]"""
+)
+
+/**
+ * The Nix terminal profile's path, same anchoring rule: only a value this
+ * app wrote (a filesDir `usr/bin/login` or `usr/bin/bash` under either data-dir
+ * spelling) is refreshed; a path the user chose themselves is left alone.
+ */
+private val NIX_PROFILE_PATH = Regex(
+    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{\s*"nix"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:login|bash))\""""
 )
 
 private val GIT_PATH = Regex("""("git\.path"\s*:\s*)"/data/app/[^"]*["]""")
@@ -688,6 +702,11 @@ internal fun refreshManagedPaths(
         updated = replaceSettingValues(movedProfile, LEGACY_PROFILE_ARGS, "[]")
         updated = replaceSettingValues(updated, SHELL_INTEGRATION_OFF, "true")
     }
+
+    // The Nix profile is the default terminal when a Nix bootstrap is
+    // installed (see Environment.getTerminalShellPath). Refresh only an
+    // app-written value; never invent the profile over a user's own.
+    updated = replaceSettingValues(updated, NIX_PROFILE_PATH, "\"$shellPath\"")
 
     // Without this setting the Claude Code extension refuses to start at all:
     // resolveClaudeBinary() throws "Unsupported platform" rather than looking on

@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
-        <package android:name="com.vscodroid.debug" />
+        <package android:name="vscodroid.nixos.debug" />
     </queries>
     <application>
+        <activity
+            android:name="com.vscodroid.TestHostActivity"
+            android:exported="false"
+            android:theme="@style/Theme.VSCodroid" />
         <receiver
             android:name="com.vscodroid.storage.SafProviderGrantReceiver"
             android:exported="true"

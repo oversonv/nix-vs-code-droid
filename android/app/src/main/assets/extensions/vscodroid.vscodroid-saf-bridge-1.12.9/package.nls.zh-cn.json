@@ -11,7 +11,6 @@
   "command.manageTrustedFolders": "VSCodroid: 管理受信任的文件夹",
   "command.clearCaches": "VSCodroid: 清除缓存",
   "command.allowAllFilesAccess": "VSCodroid: 允许访问所有文件",
-  "command.manageToolchains": "VSCodroid: 管理工具链",
   "command.runInTermux": "VSCodroid: 在 Termux 中运行命令",
   "command.toggleExtraKeyRow": "VSCodroid: 切换额外按键行",
   "command.uiScale": "VSCodroid: 界面缩放",

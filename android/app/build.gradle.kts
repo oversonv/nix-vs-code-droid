@@ -161,7 +161,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.vscodroid.bionic"
+        applicationId = "vscodroid.nixos"
         minSdk = 26
 targetSdk = 28
         versionCode = 36
@@ -299,6 +299,7 @@ targetSdk = 28
             }
         }
         debug {
+            applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             // Which of the 2000-odd unit tests actually reach a line, answered by
@@ -736,17 +737,6 @@ tasks.withType<Test> {
     // to the number the trampoline's C source reads them with.
     inputs.file(rootProject.projectDir.parentFile.resolve("scripts/exec-trampoline.c"))
         .withPropertyName("execTrampolineSource")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    // RunFileCommandTest holds the toolchain names the Run button offers to the manifests
-    // these three write, and CaretDragWiringTest holds the caret-drag self-check to the two
-    // workflows that run it. Both name their file by an interpolated literal, which the
-    // declaration check in PackagingDeclarationTest reads by the text before the `$`.
-    inputs.files(
-        rootProject.projectDir.parentFile.resolve("scripts/download-ruby.sh"),
-        rootProject.projectDir.parentFile.resolve("scripts/download-java.sh"),
-        rootProject.projectDir.parentFile.resolve("scripts/download-cpp.sh"),
-    )
-        .withPropertyName("toolchainDownloadScripts")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(
         rootProject.projectDir.parentFile.resolve(".github/workflows/lint.yml"),
@@ -1453,199 +1443,6 @@ val verifyBundledSshProgramPaths = tasks.register<Exec>("verifyBundledSshProgram
     )
 }
 
-// The pack is a directory in the checkout whether or not anything has filled it:
-// its build script is tracked and its payload is downloaded, so usr/ is what
-// says a download has run.
-/**
- * Two gates that examined the asset packs and the finished bundle only as
- * workflow steps, so their correctness rested on position in a step list.
- *
- * `release.yml` orders them correctly and has no conditional steps, so a
- * tag-driven release meets both. What meets neither is a local `./gradlew
- * bundleRelease`, which CONTRIBUTING documents as the way to build for Play. The
- * reasoning against relying on order is already written a few lines below, about
- * a different pack check: ordering is not a gate.
- *
- * The other two release-time checks are deliberately not wired here.
- * `check-termux-licenses.py` fetches upstream build files over the network, and
- * a gate that needs the internet on every local build is one that gets switched
- * off. `check-library-attribution.py` already runs unguarded on every pull
- * request.
- */
-val checkPackOverlap = tasks.register<Exec>("checkPackOverlap") {
-    group = "verification"
-    description = "Checks no asset pack ships a file the base module already ships."
-
-    val projectRootDir = androidDir
-
-    // The same question of every pack, found the way check-pack-overlap.py finds
-    // them, so a pack added later is covered here without this line being edited.
-    fun anyPackHoldsPayload(): Boolean =
-        projectRootDir.listFiles()
-            ?.any { it.isDirectory && it.name.startsWith("toolchain_") &&
-                File(it, "src/main/assets/usr").isDirectory } == true
-
-    workingDir = rootProject.projectDir.parentFile
-    commandLine("python3", "scripts/check-pack-overlap.py")
-
-    // Armed by ANY pack holding payload, because the script sweeps every pack
-    // rather than one. This asked whether the RUBY pack had been downloaded,
-    // borrowing the predicate from the Ruby-only sweep below without its
-    // subject, so a checkout that had run download-java.sh and not
-    // download-ruby.sh skipped the gate entirely and bundled the Java pack
-    // without ever comparing it against the base module. Both payload trees are
-    // gitignored, so that is an ordinary state to be in while working on one
-    // pack. The reason for arming on payload at all is unchanged: a pack holding
-    // only its tracked manifest overlaps nothing, and reporting that as no
-    // overlap answers a question nobody asked.
-    onlyIf { anyPackHoldsPayload() }
-
-    failOnExit(
-        "An asset pack ships a file the base module already ships. The\n" +
-            "output above names it. Play delivers the pack over the base\n" +
-            "install, so the duplicate wins on a Play device and loses on a\n" +
-            "sideloaded one, and the two disagree about which build a library\n" +
-            "came from.\n" +
-            "\n" +
-            "Re-run the download script for the pack it names."
-    )
-}
-
-val checkBundleSize = tasks.register<Exec>("checkBundleSize") {
-    group = "verification"
-    description = "Checks the finished bundle against the limits Play enforces."
-
-    val aab = layout.buildDirectory.file("outputs/bundle/release/app-release.aab")
-
-    workingDir = rootProject.projectDir.parentFile
-    commandLine(
-        "python3", "scripts/check-bundle-size.py",
-        "android/app/build/outputs/bundle/release/app-release.aab",
-    )
-
-    // The bundle is a Gradle product, so this cannot be a dependency of the
-    // packaging step: it reads what that step produces. Wired as `finalizedBy`
-    // on bundleRelease below, and guarded here so an invocation from anywhere
-    // else does not fail for a file that was never built.
-    onlyIf { aab.get().asFile.isFile }
-
-    failOnExit(
-        "The bundle is over a limit Play enforces. The output above names\n" +
-            "which one and by how much. The base module cap is a compressed\n" +
-            "download size, so it moves with what compresses, not only with\n" +
-            "what is added."
-    )
-}
-
-/**
- * Refuses a build whose bundled Python extension still decides this platform is
- * unknown.
- *
- * The extension carries its own detection, tests only win/darwin/linux, and
- * answers Unknown for android. `getEnvironmentActivationShellCommands` returns
- * immediately on Unknown, so selecting a virtual environment never activates it,
- * and the shell table maps Unknown to "other" while the shell really is bash.
- * `download-extensions.sh` rewrites the conditional; this is what stops a tree
- * assembled from an older extraction shipping without it.
- *
- * Fails loudly when the extension tree is missing unless the caller explicitly
- * passes `-Pvscodroid.stubAssets=true`.
- */
-val verifyPythonPlatform = tasks.register<Exec>("verifyPythonPlatform") {
-    group = "verification"
-    description = "Checks the bundled Python extension answers Linux on this platform."
-
-    val extensions = File(projectDir, "src/main/assets/extensions")
-    val isStubAssets = stubAssets
-
-    workingDir = rootProject.projectDir.parentFile
-    commandLine("python3", "scripts/patch-python-platform.py", "--check", "missing")
-
-    onlyIf { !isStubAssets.get() }
-
-    doFirst {
-        val tree = extensions.listFiles()
-            ?.firstOrNull { it.name.startsWith("ms-python.python-") }
-            ?: throw GradleException(
-                "No bundled ms-python.python-* extension directory found under " +
-                    "android/app/src/main/assets/extensions.\n\n" +
-                    "Run scripts/download-extensions.sh before packaging, or pass " +
-                    "-Pvscodroid.stubAssets=true for a stub-asset build."
-            )
-        (this as Exec).commandLine(
-            "python3", "scripts/patch-python-platform.py", "--check",
-            "android/app/src/main/assets/extensions/${tree.name}",
-        )
-    }
-
-    failOnExit(
-        "The bundled Python extension still answers OSType.Unknown on this\n" +
-            "platform. Selecting a virtual environment would silently fail to\n" +
-            "activate it, which is the symptom users report as the interpreter\n" +
-            "not being found.\n" +
-            "\n" +
-            "Re-run scripts/download-extensions.sh, which applies the rewrite\n" +
-            "after verifying the VSIX against its pinned digest."
-    )
-}
-
-/**
- * Refuses a build whose bundled venv records a home the interpreter cannot start
- * from.
- *
- * venv derives `home` from the base interpreter's own directory. That is right
- * for a plain `python3 -m venv` and wrong from inside an environment already in
- * use, where it names the outer environment's bin and the lib/python3.X beside
- * that holds site-packages and no standard library. PYTHONHOME covers for it
- * everywhere else, but the child venv bootstraps pip in has PYTHONHOME popped
- * out of its environment, so the note in pyvenv.cfg is all it has to go on.
- * `download-python.sh` rewrites the value; this is what stops a tree assembled
- * from an older extraction shipping without it.
- *
- * Fails loudly when the Python stdlib tree is missing unless the caller
- * explicitly passes `-Pvscodroid.stubAssets=true`.
- */
-val verifyVenvHome = tasks.register<Exec>("verifyVenvHome") {
-    group = "verification"
-    description = "Checks the bundled venv records a home the interpreter can start from."
-
-    val usrLib = File(projectDir, "src/main/assets/usr/lib")
-    val isStubAssets = stubAssets
-
-    workingDir = rootProject.projectDir.parentFile
-    commandLine("python3", "scripts/patch-venv-home.py", "--check", "missing")
-
-    onlyIf { !isStubAssets.get() }
-
-    doFirst {
-        val stdlib = usrLib.listFiles()
-            ?.firstOrNull { it.name.startsWith("python3.") }
-        val venvModule = stdlib?.let { File(it, "venv/__init__.py") }
-        if (venvModule?.isFile != true) {
-            throw GradleException(
-                "Bundled Python venv module (android/app/src/main/assets/usr/lib/python3.*/venv/__init__.py) " +
-                    "is missing.\n\n" +
-                    "Run scripts/download-python.sh before packaging, or pass " +
-                    "-Pvscodroid.stubAssets=true for a stub-asset build."
-            )
-        }
-        (this as Exec).commandLine(
-            "python3", "scripts/patch-venv-home.py", "--check",
-            "android/app/src/main/assets/usr/lib/${stdlib.name}/venv/__init__.py",
-        )
-    }
-
-    failOnExit(
-        "The bundled Python still writes a venv home that can name a directory\n" +
-            "with no standard library under it. Creating an environment from\n" +
-            "inside an activated one fails there while it bootstraps pip, and\n" +
-            "reports only the child's exit status.\n" +
-            "\n" +
-            "Re-run scripts/download-python.sh, which applies the rewrite after\n" +
-            "unpacking the interpreter."
-    )
-}
-
 /**
  * Refuses a build whose translated NLS bundles are missing, stale, or out of
  * sync with the packaged server's `_VSCODE_NLS_MESSAGES` key count.
@@ -1672,102 +1469,6 @@ val verifyNlsParity = tasks.register<Exec>("verifyNlsParity") {
             "or pass -Pvscodroid.stubAssets=true for a stub-asset build."
     )
 }
-
-// The same question asked of the Ruby asset pack, which is in neither jniLibs
-// nor the app module's assets.
-//
-// download-ruby.sh sweeps the pack once it has placed it, so a pack this build
-// has just downloaded is answered for by the script that filled it. What that
-// leaves open is the pack already sitting in the checkout: bundleRelease
-// packages whatever is in that directory, and nothing between the two asks
-// again. Ordering in release.yml, download before bundle, is what covers it
-// today, and ordering is not a gate -- a local AAB built over an older pack, or
-// a reordering, meets no check at all.
-//
-// Ruby alone, deliberately. Java's pack carries the same path in a file that is
-// unreachable on Android and is left as it is, so sweeping it would fail builds
-// that are correct. scripts/patch-default-shell.py records which directories
-// qualify and what each one had to answer first.
-val verifyRubyPackShellPaths = tasks.register<Exec>("verifyRubyPackShellPaths") {
-    group = "verification"
-    description = "Checks no file in the Ruby asset pack names Termux's prefix as its shell."
-
-    val projectRootDir = androidDir
-
-    fun rubyPackHoldsPayload(): Boolean =
-        File(projectRootDir, "toolchain_ruby/src/main/assets/usr").isDirectory
-
-    workingDir = rootProject.projectDir.parentFile
-    commandLine(
-        "python3", "scripts/patch-default-shell.py",
-        "--check", "android/toolchain_ruby/src/main/assets",
-    )
-
-    // Armed by the payload rather than by the directory: a pack whose usr/ is
-    // gone can still hold its manifest and nothing else, since the two are
-    // written separately, and sweeping that would report a pack clean on the
-    // strength of one JSON file.
-    onlyIf { rubyPackHoldsPayload() }
-
-    failOnExit(
-        "The Ruby toolchain pack names a shell inside Termux's data\n" +
-            "directory. The FAIL line above names the file, relative to the\n" +
-            "pack's assets. This app cannot read or create that path, so\n" +
-            "Ruby's system(), its backticks and the Makefiles mkmf writes\n" +
-            "all fail with ENOENT on a device.\n" +
-            "\n" +
-            "Re-run scripts/download-ruby.sh, which rewrites the path in the\n" +
-            "files it places and sweeps the pack afterwards. A pack left\n" +
-            "over from a run that predates that rewrite is the likely cause."
-    )
-}
-
-// The same sweep for the C/C++ pack, for the same reason and with its own subject.
-//
-// download-cpp.sh rewrites paths.h and sweeps the pack once it has placed it, so
-// a pack this build has just downloaded is answered for by the script that
-// filled it. What that leaves open is the pack already sitting in the checkout,
-// which bundleRelease packages whatever it holds. The pack is new enough that an
-// older tree is not what this guards against today; it is here so that the day
-// a download script is edited, or Termux moves a path, a tree placed before that
-// is not the one that ships.
-//
-// Armed by this pack's payload and by no other pack's, for the reason the Ruby
-// sweep is: a checkout that has run download-ruby.sh and not download-cpp.sh is
-// an ordinary state, and the gate has nothing of its own subject to read there.
-val verifyCppPackShellPaths = tasks.register<Exec>("verifyCppPackShellPaths") {
-    group = "verification"
-    description = "Checks no file in the C/C++ asset pack names Termux's prefix as its shell."
-
-    val projectRootDir = androidDir
-
-    fun cppPackHoldsPayload(): Boolean =
-        File(projectRootDir, "toolchain_cpp/src/main/assets/usr").isDirectory
-
-    workingDir = rootProject.projectDir.parentFile
-    commandLine(
-        "python3", "scripts/patch-default-shell.py",
-        "--check", "android/toolchain_cpp/src/main/assets",
-    )
-
-    // Armed by the payload rather than by the directory, as for Ruby: the
-    // manifest and the payload are written separately, and sweeping a pack that
-    // holds only the first would report it clean on one JSON file.
-    onlyIf { cppPackHoldsPayload() }
-
-    failOnExit(
-        "The C/C++ toolchain pack names a shell inside Termux's data\n" +
-            "directory. The FAIL line above names the file, relative to the\n" +
-            "pack's assets. This app cannot read or create that path, so a\n" +
-            "program compiled against such a header fails with ENOENT where\n" +
-            "it starts a shell.\n" +
-            "\n" +
-            "Re-run scripts/download-cpp.sh, which rewrites paths.h and sweeps\n" +
-            "the pack afterwards. A pack left over from a run that predates\n" +
-            "that rewrite is the likely cause."
-    )
-}
-
 
 // A dependency of the merge, not of the package or the assemble: the point is
 // to stop the wrong tree getting into an APK rather than to describe one that

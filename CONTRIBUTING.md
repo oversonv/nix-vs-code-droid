@@ -1,8 +1,8 @@
-# Contributing to VSCodroid Bionic
+# Contributing to VSCodroid Nix
 
-The bionic fork (com.vscodroid.bionic) builds its native userland from
-termux-packages for its own prefix. Start with `MIGRATION/BUILD_FOR_AGENT.md`
-(ordered build procedure, secrets, CI) and `termux-build/README.md` (package
+The nix fork (vscodroid.nixos) builds its native userland from
+nix-on-droid for its own prefix. Start with `MIGRATION/BUILD_FOR_AGENT.md`
+(ordered build procedure, secrets, CI) and `nix-build/FORK-NOTES.md` (package
 pipeline). The download-script pipeline described in older sections of this
 file is removed; `MIGRATION/ARCH_CURRENT.md` documents it as history.
 
@@ -649,7 +649,7 @@ looking for that, and say which one you found.
 cd android && ./gradlew assembleDebug
 ```
 
-Output: `android/app/build/outputs/apk/debug/app-debug.apk` (debug package name: `com.vscodroid.debug`)
+Output: `android/app/build/outputs/apk/debug/app-debug.apk` (debug package name: `vscodroid.nixos.debug`)
 
 ### Unit Tests
 
@@ -750,10 +750,10 @@ A run that a newer run cancelled shows as unsuccessful on its commit for good, s
 ```bash
 # Build and install (clears app data to ensure clean state)
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-adb shell pm clear com.vscodroid.debug
+adb shell pm clear vscodroid.nixos.debug
 
 # Launch via SplashActivity (required after clearing data for first-run extraction)
-adb shell am start -n com.vscodroid.debug/com.vscodroid.SplashActivity
+adb shell am start -n vscodroid.nixos.debug/com.vscodroid.SplashActivity
 ```
 
 **Important:** After clearing app data or a fresh install, you must launch via `SplashActivity` (not `MainActivity`) so that first-run asset extraction runs.
@@ -776,7 +776,7 @@ Then open `chrome://inspect` in Chrome. Note: the CDP WebSocket connection must 
 ./scripts/deploy.sh
 ```
 
-This builds the debug APK (Gradle is incremental, so an unchanged tree costs seconds; `SKIP_BUILD=1` installs whatever is on disk, for an APK fetched from CI), installs it and launches SplashActivity. With more than one device attached it refuses unless `ANDROID_SERIAL` names one. It does not clear app data, but `adb install -r` moves the package's `lastUpdateTime`, which `FirstRunSetup.setupIsStale()` compares, so the next SplashActivity launch runs setup again over the existing data; use the `pm clear` above for a clean state. It starts `com.vscodroid.debug`, which is what `assembleDebug` produces; set `PKG` to launch another package. SplashActivity rather than MainActivity, because MainActivity skips the repairs SplashActivity runs on every launch; when setup is stale, `MainActivity.handOffToSetup()` sends the launch back to SplashActivity anyway.
+This builds the debug APK (Gradle is incremental, so an unchanged tree costs seconds; `SKIP_BUILD=1` installs whatever is on disk, for an APK fetched from CI), installs it and launches SplashActivity. With more than one device attached it refuses unless `ANDROID_SERIAL` names one. It does not clear app data, but `adb install -r` moves the package's `lastUpdateTime`, which `FirstRunSetup.setupIsStale()` compares, so the next SplashActivity launch runs setup again over the existing data; use the `pm clear` above for a clean state. It starts `vscodroid.nixos.debug`, which is what `assembleDebug` produces; set `PKG` to launch another package. SplashActivity rather than MainActivity, because MainActivity skips the repairs SplashActivity runs on every launch; when setup is stale, `MainActivity.handOffToSetup()` sends the launch back to SplashActivity anyway.
 
 ### What to Test
 
@@ -797,10 +797,10 @@ After deploying, verify these core flows:
 adb logcat -s VSCodroid.MainActivity VSCodroid.NodeService VSCodroid.ProcessManager VSCodroid.ToolchainManager
 
 # Everything the app process writes
-adb logcat --pid=$(adb shell pidof com.vscodroid.debug)
+adb logcat --pid=$(adb shell pidof vscodroid.nixos.debug)
 
 # Memory
-adb shell dumpsys meminfo com.vscodroid.debug
+adb shell dumpsys meminfo vscodroid.nixos.debug
 
 # The Node process the server runs in
 adb shell ps -A | grep libnode
@@ -816,7 +816,7 @@ writes itself, in the directory `ProcessManager` hands it as `--logsPath`
 (`Environment.getLogsDir`):
 
 ```bash
-adb shell run-as com.vscodroid.debug ls files/home/.vscodroid/data/logs
+adb shell run-as vscodroid.nixos.debug ls files/home/.vscodroid/data/logs
 ```
 
 Those `[node]` lines come from a reader `ProcessManager` attaches to the process it spawned. A server it adopted instead has no such process behind it and produces none. Adoption is what happens when the app process is killed and the editor server it forked survives: the editor listens on a private Unix socket of its own (`files/e-<hash>.sock`), not on the port, which belonged to the dead process's `EditorGateway`, so the next start binds the port again and points it at that socket once the survivor has answered `/version` and the run proof. A successful adoption writes no line of its own, so in a post-crash session read `Server ready after ...ms` and `Server is ready on port NNNN` with no `[node]` lines around them as an adopted server rather than a dead one.
@@ -830,7 +830,7 @@ is a server to probe:
 
 ```bash
 # The port again, when the log line is gone
-adb shell run-as com.vscodroid.debug cat files/server/editor-server.pid
+adb shell run-as vscodroid.nixos.debug cat files/server/editor-server.pid
 
 adb forward tcp:$PORT tcp:$PORT
 curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$PORT/version"

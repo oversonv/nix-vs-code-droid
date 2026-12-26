@@ -200,11 +200,6 @@
     <string name="trusted_folders_unchecked">%1$s (ссылки не проверены)</string>
 
     <!-- Toolchain picker (first-run) -->
-    <string name="picker_title">На чём вы пишете код?</string>
-    <string name="picker_subtitle">Необязательно. Нажмите и удерживайте значок приложения, чтобы изменить выбор позже.</string>
-    <string name="picker_included">Node.js, Python и Git уже включены.</string>
-    <string name="picker_continue">Продолжить</string>
-    <string name="picker_skip">Пропустить</string>
 
     <!-- Toolchain download progress -->
     <string name="progress_title">Установка наборов инструментов\u2026</string>
@@ -247,7 +242,6 @@
     <!-- Shown on the splash screen when Install or Retry was tapped on the Toolchains screen while this
          build's setup had not finished. The tap goes to the splash screen, which runs setup, and the
          install is not carried over, so the person is told to wait for setup and install again. -->
-    <string name="toolchain_install_after_setup">Дождитесь окончания настройки и установите снова.</string>
     <string name="progress_cancel">Отмена</string>
     <string name="progress_retry">Повторить</string>
 
@@ -493,10 +487,6 @@
          needs: its programs start only through the exec interceptor the terminal
          preloads, so LD_PRELOAD has to be left alone. The variable name and the
          command names are literal and stay as they are. -->
-    <string name="toolchain_ruby_description">Ruby с irb, gem, bundler</string>
-    <string name="toolchain_java_description">OpenJDK 25 (javac, jar, jshell)</string>
-    <string name="toolchain_cpp_description">C и C++ (clang, lld, clangd). Нужен перехватчик exec терминала: не работает, если LD_PRELOAD установлен в null.</string>
-    <string name="toolchain_codex_description">Движок агента Codex для расширения Codex и команды codex</string>
 
     <!-- The checkmark on a selected toolchain card. It is an ImageView with no
          text, so this is the whole of what a screen reader has to announce it. -->

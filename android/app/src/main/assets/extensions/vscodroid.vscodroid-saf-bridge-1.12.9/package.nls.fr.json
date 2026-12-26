@@ -11,7 +11,6 @@
   "command.manageTrustedFolders": "VSCodroid: Gérer les dossiers de confiance",
   "command.clearCaches": "VSCodroid: Vider les caches",
   "command.allowAllFilesAccess": "VSCodroid: Autoriser l'accès à tous les fichiers",
-  "command.manageToolchains": "VSCodroid: Gérer les chaînes d'outils",
   "command.runInTermux": "VSCodroid: Exécuter une commande dans Termux",
   "command.toggleExtraKeyRow": "VSCodroid: Afficher ou masquer la rangée de touches supplémentaires",
   "command.uiScale": "VSCodroid: Échelle de l'interface",

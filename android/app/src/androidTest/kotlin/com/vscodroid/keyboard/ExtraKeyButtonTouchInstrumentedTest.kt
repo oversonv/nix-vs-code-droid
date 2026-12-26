@@ -14,7 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.viewpager2.widget.ViewPager2
 import com.vscodroid.R
-import com.vscodroid.ToolchainActivity
+import com.vscodroid.TestHostActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -409,11 +409,11 @@ class ExtraKeyButtonTouchInstrumentedTest {
      * Runs [body] with a row inside a real window, its pages laid out and its
      * poll running, and a [FlagPage] behind its injector.
      *
-     * [ToolchainActivity] hosts it for the reason `KeyRowAccessibilityInstrumentedTest`
+     * [TestHostActivity] hosts it for the reason `KeyRowAccessibilityInstrumentedTest`
      * gives: it neither runs first-run setup nor waits on the editor server.
      */
     private fun inRow(body: (ExtraKeyRow, FlagPage) -> Unit) {
-        ActivityScenario.launch(ToolchainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(TestHostActivity::class.java).use { scenario ->
             lateinit var row: ExtraKeyRow
             lateinit var page: FlagPage
             scenario.onActivity { activity ->

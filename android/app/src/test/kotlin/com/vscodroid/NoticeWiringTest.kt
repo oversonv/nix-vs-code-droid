@@ -42,18 +42,15 @@ class NoticeWiringTest {
     }
 
     @Test
-    fun `all three activities route notices through AppNotices and tear down on destroy`() {
+    fun `both activities route notices through AppNotices and tear down on destroy`() {
         val main = SourceScan.withoutComments(SourceScan.readAll(SourceScan.MAIN_ACTIVITY_FILES))
-        val toolchain = SourceScan.withoutComments(SourceScan.read("src/main/kotlin/com/vscodroid/ToolchainActivity.kt"))
         val splash = SourceScan.withoutComments(SourceScan.read("src/main/kotlin/com/vscodroid/SplashActivity.kt"))
 
         assertEquals(34, Regex("""\bAppNotices\.showNotice\s*\(""").findAll(main).count())
-        assertEquals(2, Regex("""\bAppNotices\.showNotice\s*\(""").findAll(toolchain).count())
         assertEquals(3, Regex("""\bAppNotices\.showNotice\s*\(""").findAll(splash).count())
 
         for ((name, source) in listOf(
             "MainActivity.kt" to main,
-            "ToolchainActivity.kt" to toolchain,
             "SplashActivity.kt" to splash,
         )) {
             val onDestroy = SourceScan.body(source, "override fun onDestroy(")
@@ -66,7 +63,6 @@ class NoticeWiringTest {
 
         for ((name, source) in listOf(
             "MainActivity.kt" to main,
-            "ToolchainActivity.kt" to toolchain,
             "SplashActivity.kt" to splash,
         )) {
             val onStart = SourceScan.body(source, "override fun onStart(")

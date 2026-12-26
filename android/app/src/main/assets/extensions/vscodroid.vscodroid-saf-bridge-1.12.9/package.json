@@ -58,10 +58,6 @@
         "title": "%command.allowAllFilesAccess%"
       },
       {
-        "command": "vscodroid.manageToolchains",
-        "title": "%command.manageToolchains%"
-      },
-      {
         "command": "vscodroid.runInTermux",
         "title": "%command.runInTermux%"
       },

@@ -11,7 +11,6 @@
   "command.manageTrustedFolders": "VSCodroid: Güvenilen klasörleri yönet",
   "command.clearCaches": "VSCodroid: Önbellekleri temizle",
   "command.allowAllFilesAccess": "VSCodroid: Tüm dosyalara erişime izin ver",
-  "command.manageToolchains": "VSCodroid: Araç zincirlerini yönet",
   "command.runInTermux": "VSCodroid: Termux'ta komut çalıştır",
   "command.toggleExtraKeyRow": "VSCodroid: Ek tuş satırını göster veya gizle",
   "command.uiScale": "VSCodroid: Arayüz ölçeği",

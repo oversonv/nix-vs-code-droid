@@ -646,17 +646,31 @@ object Environment {
         "${context.filesDir}/usr/bin/bash"
 
     /**
-     * The shell to name in the terminal profile: the maintained symlink, never
-     * the `nativeLibraryDir` binary it points at.
+     * The shell to name in the terminal profile.
      *
-     * VS Code decides whether it can inject shell integration by switching on the
-     * *basename* of the profile's executable. `libbash.so` matches no case and the
-     * injection is skipped in silence; `bash` matches. The indirection pays twice,
-     * because `setupToolSymlinks()` re-points this link on every launch, so the
-     * profile no longer goes stale when a reinstall moves `nativeLibraryDir`.
+     * With a Nix bootstrap installed this is its `bin/login`: a
+     * `#!/system/bin/sh` script that enters proot and hands off to
+     * `login-inner`, which sources the seeded profile (or the user's real
+     * `~/.nix-profile` after the first `nix-on-droid switch`) and execs the
+     * configured shell. The `login` basename matches no ptyHost
+     * shell-integration case, so integration stays off for Nix terminals —
+     * accepted in increment 1 rather than pretending a store bash is the
+     * bundled one.
+     *
+     * Without a Nix bootstrap (legacy fallback tree, or before first
+     * install) this keeps naming the maintained `usr/bin/bash` symlink,
+     * never the `nativeLibraryDir` binary it points at: VS Code decides
+     * shell-integration injection by executable *basename*, and `bash`
+     * matches while `libbash.so` matches nothing. The symlink is
+     * re-pointed by `setupToolSymlinks()` on every launch, so it cannot go
+     * stale when a reinstall moves `nativeLibraryDir`.
      */
-    fun getTerminalShellPath(context: Context): String =
-        "${context.filesDir}/usr/bin/bash"
+    fun getTerminalShellPath(context: Context): String {
+        val login = File(context.filesDir, "usr/bin/login")
+        if (login.isFile) return login.absolutePath
+        val bash = File(context.filesDir, "usr/bin/bash")
+        return if (bash.exists()) bash.absolutePath else "/system/bin/sh"
+    }
 
     /**
      * The exec interceptor's place under `usr/lib`, the same string relative to
@@ -706,7 +720,7 @@ object Environment {
 
     /**
      * The library the Codex launcher preloads beside the exec interceptor, so the
-     * engine is told the real path of its own file (`scripts/selfexe-shim.c`).
+     * engine is told the real path of its own file (`scripts/vscodroid-shims/selfexe-shim.c`).
      * Extracted with the rest of `usr/` at setup; the launcher checks it is there,
      * because Bionic aborts every exec whose preload names a file that is not.
      */
@@ -737,7 +751,7 @@ object Environment {
      * the process unless a handler answers it. The shim that answers that call
      * has to be loaded before the binary runs, and a setting holds a path
      * rather than a loader option, so a launcher sits in between and passes it
-     * as the loader's `--preload=`. See `scripts/claude-launch.c`.
+     * as the loader's `--preload=`. See `scripts/vscodroid-shims/claude-launch.c`.
      *
      * On that option and deliberately never in LD_PRELOAD. The shim interposes
      * `sigaction` against musl's structure layout, which is not Bionic's, and

@@ -238,6 +238,6 @@ class BionicDocumentsProviderTest {
     }
 
     private companion object {
-        const val AUTHORITY = "com.vscodroid.bionic.documents"
+        const val AUTHORITY = "vscodroid.nixos.documents"
     }
 }

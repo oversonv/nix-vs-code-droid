@@ -8,7 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.viewpager2.widget.ViewPager2
 import com.vscodroid.R
-import com.vscodroid.ToolchainActivity
+import com.vscodroid.TestHostActivity
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -26,7 +26,7 @@ class KeyRowDensityInstrumentedTest {
         lateinit var row: ExtraKeyRow
         lateinit var context: ContextThemeWrapper
         var previousHeight = 0
-        ActivityScenario.launch(ToolchainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(TestHostActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val config = Configuration(instrumentation.targetContext.resources.configuration).apply {
                     densityDpi = 320

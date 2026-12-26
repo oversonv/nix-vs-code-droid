@@ -12,7 +12,7 @@ import java.io.File
  * Generates derived files from `toolchains.json`:
  *   - `home/.vscodroid/toolchain-env.sh` (sourced by `.bashrc` and `BASH_ENV`)
  *   - `home/.vscodroid/toolchain-exec.tsv` (read by the native execution trampoline)
- *   - trampoline symlinks in `usr/libexec/tcbin/`, git helper wrappers, npm/codex launchers, and server node link
+ *   - trampoline symlinks in `usr/libexec/tcbin/`, git helper wrappers, npm launchers, and server node link
  *   - resolved environment variables for [ToolchainManager.getAllToolchainEnv]
  */
 internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
@@ -67,39 +67,8 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
          */
         private const val SYSTEM_LOADER = "/system/bin/linker64"
 
-        /**
-         * The Codex engine, relative to filesDir. Under `lib/` of the install
-         * root, which [isPathCommand] keeps off PATH: the command `codex` is the
-         * launcher [addCodexRows] writes, and the helper the engine starts sits
-         * beside this file.
-         */
-        private const val CODEX_ENGINE = "usr/libexec/codex/lib/codex"
-
-        /**
-         * Environment variables that hold a list of options the caller may already have
-         * set, which a toolchain adds to rather than replaces.
-         */
-        private val OPTION_LIST_VARS = setOf("RUBYOPT")
-
-        /** `-XX:Name=value`, `-XX:+Name`, `-XX:-Name`, and the heap and stack sizes. */
-        private val JVM_FLAG = Regex("-(?:XX:(?:[+-][A-Za-z0-9_]+|[A-Za-z0-9_]+=[A-Za-z0-9_.+-]+)|X(?:mx|ms|ss)[0-9]+[kKmMgG]?)")
-
         /** How much of a file in `usr/bin` is read to find out what runs it. */
         private const val SHEBANG_HEAD_BYTES = 256
-
-        fun jvmFlagsOf(manifest: JSONObject): List<String> {
-            val flags = manifest.optJSONArray("jvmFlags") ?: return emptyList()
-            return (0 until flags.length())
-                .map { flags.optString(it, "") }
-                .filter { JVM_FLAG.matches(it) }
-        }
-
-        fun jvmLauncherFlags(manifest: JSONObject, relPath: String): List<String> {
-            val root = manifest.optString("installRoot", "")
-            if (root.isEmpty() || !relPath.startsWith("$root/bin/")) return emptyList()
-            val direct = relPath.substringAfterLast('/') == "java"
-            return jvmFlagsOf(manifest).map { if (direct) it else "-J$it" }
-        }
 
         fun isPathCommand(manifest: JSONObject, relPath: String): Boolean {
             val root = manifest.optString("installRoot", "")
@@ -155,14 +124,7 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
                     )
                     continue
                 }
-                if (key in OPTION_LIST_VARS) {
-                    sb.appendLine(
-                        "case \" \${$key-} \" in *\" $value \"*) ;; " +
-                            "*) export $key=\"\${$key:+\$$key }$value\" ;; esac"
-                    )
-                } else {
-                    sb.appendLine("export $key=\"$value\"")
-                }
+                sb.appendLine("export $key=\"$value\"")
             }
             sb.appendLine()
 
@@ -179,7 +141,7 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
                     val relPath = binaries.getString(j)
                     val command = relPath.substringAfterLast('/')
                     if (command.isEmpty() || command in scriptNames || !isPathCommand(tc, relPath)) continue
-                    val toolFlags = jvmLauncherFlags(tc, relPath).joinToString("") { "$it " }
+                    val toolFlags = ""
                     if (!isShellFunctionName(command)) {
                         Logger.w(
                             manager.tag,
@@ -189,30 +151,7 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
                         continue
                     }
                     if (!isElfFile(File(manager.context.filesDir, relPath))) continue
-                    if (command == "jshell") {
-                        lines.add(
-                            "function jshell { local arg skip= chosen=; for arg in \"\$@\"; do " +
-                                "case \"\$arg\" in -J*) continue ;; esac; " +
-                                "if [ -n \"\$skip\" ]; then skip=; continue; fi; " +
-                                "case \"\$arg\" in --) break ;; -ex*|--ex*) chosen=1; break ;; *=*) ;; " +
-                                "--c*|--m*|--add-[em]*|--st*|--fe*|--[RC]|-add-[em]*|-st*|-fe*) skip=1 ;; " +
-                                "-c*) case class-path in \"\${arg#-}\"*) skip=1 ;; esac ;; " +
-                                "-m*) case module-path in \"\${arg#-}\"*) skip=1 ;; esac ;; " +
-                                "-*[RCcm]) case \"\${arg%?}\" in -*[!nqsvhX?]*) ;; *) skip=1 ;; esac ;; " +
-                                "esac; done; " +
-                                "[ -n \"\$chosen\" ] || set -- --execution local \"\$@\"; " +
-                                "$SYSTEM_LOADER \"\$PREFIX/../$relPath\" " +
-                                toolFlags +
-                                "-J-Djdk.lang.Process.launchMechanism=FORK " +
-                                "-J-Duser.home=\"\$HOME\" \"\$@\"; }"
-                        )
-                        continue
-                    }
-                    val properties = when (command) {
-                        "java" -> "\${HOME:+\"-Duser.home=\$HOME\"} \${TMPDIR:+\"-Djava.io.tmpdir=\$TMPDIR\"}"
-                        "keytool" -> "\${HOME:+\"-J-Duser.home=\$HOME\"}"
-                        else -> null
-                    }
+                    val properties: String? = null
                     appendToolchainBinaryWrapperLine(
                         lines = lines,
                         command = command,
@@ -303,7 +242,6 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
     private fun regenerateExecTableLocked() {
         val readable = manager.readableStateFile()
         val rows = LinkedHashMap<String, String>()
-        var gemBin: Pair<File, String>? = null
         val envRows = LinkedHashMap<String, String>()
         if (readable == null) {
             Logger.w(manager.tag, "toolchains.json is unreadable; carrying the previous toolchain rows")
@@ -354,7 +292,7 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
                     if (!isElfFile(File(manager.context.filesDir, relPath))) continue
                     val absolute = "${manager.filesDir}/$relPath"
                     elfPaths[command] = absolute
-                    val args = jdkLauncherArgs(tc, relPath, command)
+                    val args = emptyList<String>()
                     if (!fitsTableRow(args)) {
                         Logger.w(
                             manager.tag,
@@ -392,11 +330,6 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
 
             addLauncherRows(tc, name, rows)
 
-            val gemHome = env?.optString("GEM_HOME", "").orEmpty()
-            val ruby = elfPaths["ruby"]
-            if (gemHome.isNotEmpty() && ruby != null) {
-                gemBin = File(expandToolchainValue(manager.filesDir, manager.homeDir, gemHome), "bin") to ruby
-            }
         }
 
         rows.putIfAbsent(
@@ -404,14 +337,12 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
             "xdg-open\t${Environment.getNodePath(manager.context)}\t${manager.filesDir}/server/xdg-open.js",
         )
         addNpmRows(rows)
-        addCodexRows(rows, installed, stateKnown = readable != null)
         val setAside = addGitHelperRows(rows, GIT_EXTENSION_DIST, GIT_HELPER_SCRIPTS) +
             addGitHelperRows(rows, REMOTE_CLI_DIR, listOf(REMOTE_CLI)) +
             addGitHelperRows(rows, GIT_CORE_DIR, GIT_CORE_SCRIPTS)
         linkServerNode()
         val binDir = File(manager.context.filesDir, "usr/bin")
         addInstalledScriptRows(rows, binDir, File(binDir, "python3").absolutePath, "python", "pip")
-        gemBin?.let { (dir, ruby) -> addInstalledScriptRows(rows, dir, ruby, "ruby", "gem") }
 
         val body = (envRows.values + rows.values).joinToString("\n", postfix = "\n")
         manager.execTable.parentFile?.mkdirs()
@@ -424,20 +355,6 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
             manager.tag,
             "Regenerated toolchain-exec.tsv (${rows.size} commands, ${envRows.size} variables)",
         )
-    }
-
-    /**
-     * The options a JDK launcher's exec-table row carries, matching [regenerateEnvFileLocked].
-     */
-    private fun jdkLauncherArgs(manifest: JSONObject, relPath: String, command: String): List<String> {
-        val args = jvmLauncherFlags(manifest, relPath).toMutableList()
-        val tmpDir = "${manager.context.cacheDir.absolutePath}/tmp"
-        when (command) {
-            "java" -> args += listOf("-Duser.home=${manager.homeDir}", "-Djava.io.tmpdir=$tmpDir")
-            "keytool" -> args += "-J-Duser.home=${manager.homeDir}"
-            "jshell" -> args += listOf("-J-Djdk.lang.Process.launchMechanism=FORK", "-J-Duser.home=${manager.homeDir}")
-        }
-        return args
     }
 
     /**
@@ -511,44 +428,7 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
     }
 
     /**
-     * The `codex` command launcher, starting the engine through the loader with its preloads.
-     */
-    private fun addCodexRows(rows: LinkedHashMap<String, String>, installed: JSONArray, stateKnown: Boolean) {
-        val engine = File(manager.context.filesDir, CODEX_ENGINE)
-        val launcher = File(manager.execTable.parentFile, "codex.sh")
-        val recorded = if (stateKnown) {
-            (0 until installed.length()).any { installed.optJSONObject(it)?.optString("name") == "codex" }
-        } else {
-            launcher.isFile
-        }
-        if ("codex" in rows || !recorded || !engine.isFile) {
-            launcher.delete()
-            return
-        }
-        val preload = Environment.getExecPreloadPath(manager.context)
-        val selfExe = Environment.getSelfExePreloadPath(manager.context)
-        val body = """
-            |# Auto-generated by ToolchainManager: do not edit
-            |# The Codex engine, started through the loader with what it needs, for a
-            |# program that starts it by name (the extension) and for a terminal.
-            |engine='${engine.absolutePath}'
-            |for file in "${'$'}engine" '$preload' '$selfExe'; do
-            |    [ -f "${'$'}file" ] || { echo "codex: ${'$'}file is missing" >&2; exit 127; }
-            |done
-            |TERMUX_EXEC__PROC_SELF_EXE="${'$'}engine" LD_PRELOAD='$preload:$selfExe' exec $SYSTEM_LOADER "${'$'}engine" "${'$'}@"
-            |""".trimMargin()
-        launcher.parentFile?.mkdirs()
-        if (runCatching { launcher.readText() }.getOrNull() != body &&
-            !writeAtomically(launcher) { it.write(body.toByteArray()) }
-        ) {
-            Logger.w(manager.tag, "Could not write ${launcher.name}; codex stays off PATH")
-            return
-        }
-        rows["codex"] = "codex\t$SYSTEM_SHELL\t${launcher.absolutePath}"
-    }
-
-    /**
-     * Gives every command `pip` or `gem` has installed a row, so it can run via the trampoline.
+     * Gives every command `pip` has installed a row, so it can run via the trampoline.
      */
     private fun addInstalledScriptRows(
         rows: LinkedHashMap<String, String>,

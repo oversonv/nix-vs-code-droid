@@ -358,7 +358,15 @@ class FirstRunSetup(
 
     private suspend fun runSetupLocked(): SetupResult = withContext(Dispatchers.IO) {
         if (!BootstrapInstaller.installIfNeeded(context)) {
-            Logger.w(tag, "Bootstrap not installed from assets; continuing with extracted asset tree")
+            // Loud on purpose: everything below now runs against the bundled
+            // assets/usr fallback tree, and the usr extraction further down is
+            // gated on the bootstrap NOT being installed so that fallback tree
+            // can never be extracted over a Nix bootstrap tree.
+            Logger.e(
+                tag,
+                "Bootstrap (Nix) not installed from assets; falling back to the extracted " +
+                    "assets/usr tree. The assets/usr extraction below is gated on this state.",
+            )
         }
         val previousVersionCode = getPreviousVersionCode()
         val currentVersionCode = getCurrentVersionCode()
@@ -659,6 +667,14 @@ class FirstRunSetup(
             val usrExtracted = if (BootstrapInstaller.isInstalled(context)) {
                 true
             } else {
+                // Fallback only: never extract assets/usr over an installed
+                // (Nix) bootstrap tree. Loud, matching the log at the top of
+                // runSetupLocked where this state was first known.
+                Logger.e(
+                    tag,
+                    "Bootstrap not installed; extracting the bundled assets/usr fallback " +
+                        "tree into usr/. This must never run over a Nix bootstrap tree.",
+                )
                 extractAssetDir(
                     "usr",
                     "usr",
@@ -687,15 +703,23 @@ class FirstRunSetup(
             if (isUpgrade) pruneDroppedBuiltInExtensions()
 
             reportProgress(context.getString(R.string.setup_step_git), 82)
-            if (!BootstrapInstaller.isInstalled(context)) {
+            // Bundled-git setup only. setupGitCoreImpl relinks entries under
+            // usr/lib/git-core into nativeLibraryDir and chmods the regular
+            // files there; under a Nix bootstrap git-core is Nix-managed
+            // (store/.l2s links), so running it would rewrite Nix's links.
+            // shouldRunBundledGitCoreSetup() is that guard (see its comment).
+            if (shouldRunBundledGitCoreSetup()) {
                 setupGitCore()
             }
 
             reportProgress(context.getString(R.string.setup_step_symlinks), 85)
-            if (!BootstrapInstaller.isInstalled(context)) {
-                setupToolSymlinks()
-                setupRipgrepVscodeSymlink()
-            }
+            // Unconditional, even when the Nix bootstrap is installed: the
+            // server side needs the bundled node/git/rg symlinks into
+            // nativeLibraryDir regardless of where the terminal's tools come
+            // from (hybrid decision). Both impls skip any tool whose native
+            // library is absent, so this is a no-op for a tool not bundled.
+            setupToolSymlinks()
+            setupRipgrepVscodeSymlink()
             // Also here, not only in SplashActivity's always-run block: that
             // block runs before this extraction on a fresh install, when the
             // server tree does not exist yet, so the aliases it would build
@@ -705,9 +729,11 @@ class FirstRunSetup(
             createBashrc()
             createBashProfile()
             createTmuxConf()
-            if (!BootstrapInstaller.isInstalled(context)) {
-                createNpmWrappers()
-            }
+            // Unconditional for the same reason as setupToolSymlinks above:
+            // the server side needs the npm/pip/claude .bashrc wrappers even
+            // under a Nix bootstrap. createNpmWrappersImpl already returns
+            // early when usr/lib/node_modules/npm was not extracted.
+            createNpmWrappers()
             createStorageSymlinks()
             createWelcomeProject()
 
@@ -1746,13 +1772,70 @@ class FirstRunSetup(
         prefs.edit(commit = true) { putStringSet(KEY_RETIRED_SWEPT, HashSet(ids)) }
     }
 
+    /**
+     * Whether [setupGitCore] should run in first-run setup: only for the
+     * bundled git, never for a Nix-managed one.
+     *
+     * `setupGitCoreImpl` (FirstRunShellConfig, not edited here) does two things
+     * that are wrong on a Nix tree: it unlinks and relinks `usr/lib/git-core`
+     * entries to `nativeLibraryDir/libgit.so` / `libgit-remote-curl.so`, and it
+     * chmods every non-symlink regular file under `git-core`. On a Nix
+     * bootstrap those entries are Nix store / `.l2s` links (or files behind
+     * one), and rewriting them would corrupt Nix's git. The impl is already
+     * manifest-gated (`gitcore-symlinks` absent -> early return, after writing
+     * `usr/etc/gitconfig`), but that is not a reliable Nix signal on its own
+     * and the gitconfig write should not happen on a Nix tree either.
+     *
+     * Positive bundled-git evidence, either of:
+     *  - `usr/bin/git` is a symlink into `nativeLibraryDir` (the link
+     *    `setupToolSymlinksImpl` creates for the bundled git), or
+     *  - the `gitcore-symlinks` manifest is present AND no entry under
+     *    `usr/lib/git-core` is a link into the Nix store / `.l2s`
+     *    (covers a fresh fallback install, where the manifest was just
+     *    extracted but `setupToolSymlinks` has not run yet in this pass).
+     *
+     * A `usr/lib/git-core` that is itself a symlink is Nix-managed by
+     * construction here and always skips. `Files.readSymbolicLink` (not
+     * `Os.readlink`) so this stays usable off-device; failures are treated as
+     * "not bundled evidence", i.e. skip.
+     */
+    private fun shouldRunBundledGitCoreSetup(): Boolean {
+        val prefix = BootstrapInstaller.prefixDir(context)
+        val gitCorePath = File(prefix, "lib/git-core")
+        if (Files.isSymbolicLink(gitCorePath.toPath())) return false
+        val nativeLibDir = context.applicationInfo.nativeLibraryDir
+        val binGit = File(prefix, "bin/git")
+        val gitIsBundled = Files.isSymbolicLink(binGit.toPath()) &&
+            runCatching { Files.readSymbolicLink(binGit.toPath()).toString() }
+                .getOrNull()?.startsWith("$nativeLibDir/") == true
+        if (gitIsBundled) return true
+        if (!File(gitCorePath, "gitcore-symlinks").exists()) return false
+        val nixManaged = gitCorePath.listFiles()?.any { entry ->
+            Files.isSymbolicLink(entry.toPath()) &&
+                runCatching { Files.readSymbolicLink(entry.toPath()).toString() }.getOrNull()
+                    ?.let { target ->
+                        target.contains("/nix/store/") || target.contains(".l2s/") ||
+                            target.startsWith("../nix/") || target.startsWith(".l2s/") ||
+                            target.startsWith("nix/store/")
+                    } == true
+        } == true
+        return !nixManaged
+    }
+
     // Module delegates (preserve public, internal, and reflection-pinned signatures).
 
     fun setupOpensslConfig() = setupOpensslConfigImpl()
 
     fun setupGitCaBundle() = setupGitCaBundleImpl()
 
-    fun setupGitCore() = setupGitCoreImpl()
+    fun setupGitCore() {
+        // Guarded here, not at each caller: SplashActivity runs this
+        // repair unconditionally on every launch, and a Nix-managed
+        // git-core must never be relinked into nativeLibraryDir (see
+        // shouldRunBundledGitCoreSetup). Both callers funnel through
+        // this delegate, so the guard lives in exactly one place.
+        if (shouldRunBundledGitCoreSetup()) setupGitCoreImpl()
+    }
 
     fun setupToolSymlinks() = setupToolSymlinksImpl()
 

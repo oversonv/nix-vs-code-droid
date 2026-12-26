@@ -132,19 +132,10 @@ class PackagingGateArmingTest {
     }
 
     @Test
-    fun `the Ruby shell sweep keeps the predicate its own subject needs`() {
-        val predicate = armingPredicate("verifyRubyPackShellPaths")
+    fun `the Ruby shell sweep is gone with the Ruby pack`() {
         assertTrue(
-            predicate != null,
-            "verifyRubyPackShellPaths is armed by nothing, so a checkout that has never run " +
-                "download-ruby.sh sweeps a pack holding only its manifest and reports it clean"
-        )
-        assertTrue(
-            predicateBody(predicate!!).contains("toolchain_ruby"),
-            "verifyRubyPackShellPaths checks the Ruby pack and nothing else, deliberately: the " +
-                "Java pack carries the same path in files that are unreachable on Android. " +
-                "Arming it by $predicate(), which answers for the family, fails builds that " +
-                "are correct."
+            armingPredicate("verifyRubyPackShellPaths") == null,
+            "verifyRubyPackShellPaths still exists; the Ruby pack it swept does too"
         )
     }
 
@@ -156,17 +147,10 @@ class PackagingGateArmingTest {
      * only its manifest.
      */
     @Test
-    fun `the C and C++ shell sweep keeps the predicate its own subject needs`() {
-        val predicate = armingPredicate("verifyCppPackShellPaths")
+    fun `the C and C++ shell sweep is gone with the C and C++ pack`() {
         assertTrue(
-            predicate != null,
-            "verifyCppPackShellPaths is armed by nothing, so a checkout that has never run " +
-                "download-cpp.sh sweeps a pack holding only its manifest and reports it clean"
-        )
-        assertTrue(
-            predicateBody(predicate!!).contains("toolchain_cpp"),
-            "verifyCppPackShellPaths checks the C/C++ pack and nothing else: armed by " +
-                "$predicate(), which does not name it, it answers for another pack's payload"
+            armingPredicate("verifyCppPackShellPaths") == null,
+            "verifyCppPackShellPaths still exists; the C/C++ pack it swept does too"
         )
     }
 }

@@ -30,8 +30,7 @@ import kotlin.math.roundToInt
  * - Text coloured from Kotlin. `SplashActivity` builds the whole download row in code:
  *   its terminal result is pinned by `DownloadStateWiringTest`, which asserts the colour
  *   and the undimming as a pair, and the pack name and the running status label by
- *   nothing at all. `ToolchainPickerAdapter` paints a card's status badge the same way,
- *   and `ExtraKeyButton`, `KeyPageAdapter` and `LongPressPopup` paint the extra key row.
+ *   nothing at all. `ExtraKeyButton`, `KeyPageAdapter` and `LongPressPopup` paint the extra key row.
  * - Everything drawn inside the WebView, which is the whole editor: the workbench's own
  *   HTML and CSS, the themes an extension supplies, and anything an extension renders.
  *   That is the majority of the text this app puts on a screen, and no test in this
@@ -89,23 +88,11 @@ class TextContrastTest {
         /** WCAG AA for large text: 18pt, or 14pt when bold. */
         const val AA_LARGE = 3.0
 
-        /**
-         * The one card whose ground is swapped from Kotlin.
-         *
-         * `ToolchainPickerAdapter.bindPickerMode` repaints a selected card with
-         * `colorCardSelected`, which is translucent, so the text on a selected card sits
-         * on a different ground from the text on an unselected one. Naming the layout
-         * here rather than deriving it is a fact read out of Kotlin, and the last case in
-         * this class is what stops it going stale.
-         */
-        const val SWAPPED_GROUND_LAYOUT = "item_toolchain_card.xml"
     }
 
     private val layoutDir = File("src/main/res/layout")
     private val colorsXml = File("src/main/res/values/colors.xml")
     private val themesXml = File("src/main/res/values/themes.xml")
-    private val pickerAdapter =
-        File("src/main/kotlin/com/vscodroid/setup/ToolchainPickerAdapter.kt")
     private val extraKeyRow =
         File("src/main/kotlin/com/vscodroid/keyboard/ExtraKeyRow.kt")
 
@@ -296,11 +283,7 @@ class TextContrastTest {
                 "and the theme names no android:windowBackground either, so there is no " +
                 "ground to measure this text against"
         }
-        val grounds = mutableListOf(declared to flatten(declared))
-        if (layout == SWAPPED_GROUND_LAYOUT) {
-            grounds += "@color/colorCardSelected (selected)" to flatten("@color/colorCardSelected")
-        }
-        return grounds
+        return listOf(declared to flatten(declared))
     }
 
     /**
@@ -557,40 +540,6 @@ class TextContrastTest {
                     "label breaks it",
             )
         }
-    }
-
-    /**
-     * That the second ground the card is measured on is still the one it gets.
-     *
-     * `colorCardSelected` is named in this file because the swap happens in Kotlin, in
-     * `ToolchainPickerAdapter.bindPickerMode`, and a layout cannot say it. That makes it
-     * the one fact here that can go stale silently: if the adapter starts painting a
-     * selected card some other colour, the scan goes on measuring a ground no card has.
-     *
-     * ⚠️ Source text, because the colour is chosen inside an Activity-scoped adapter this
-     * module cannot instantiate. Anchored to the start of a line so a commented-out call
-     * cannot satisfy it.
-     */
-    @Test
-    fun `the selected card is still painted with the colour this measures`() {
-        assertTrue(
-            pickerAdapter.isFile,
-            "${pickerAdapter.path} is not at ${pickerAdapter.absolutePath}; this test " +
-                "would otherwise pass by reading nothing",
-        )
-
-        // Anchored at the start of a line, and the character class is the anchor: nothing
-        // between the indent and the reference may be a slash, so a `//` cannot get in
-        // front of it. Without that, `^\s*.*` would match a commented-out call as
-        // readily as a live one, and commenting a line out is how a developer disables
-        // something while debugging.
-        assertTrue(
-            Regex("""(?m)^\s*[^/\n]*R\.color\.colorCardSelected""")
-                .containsMatchIn(pickerAdapter.readText()),
-            "ToolchainPickerAdapter no longer paints a selected card with " +
-                "colorCardSelected, so the second ground this class measures the card's " +
-                "text against is a colour nothing shows",
-        )
     }
 
     /**

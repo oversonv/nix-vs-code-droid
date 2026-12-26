@@ -21,7 +21,6 @@
  * - vscodroid.manageDeviceFolders  : Lists the local copies of device folders and removes one
  * - vscodroid.manageTrustedFolders : Opens the Android list of trusted folders, to forget some
  * - vscodroid.clearCaches          : Deletes cached data, reports bytes freed
- * - vscodroid.manageToolchains     : Opens the Android Toolchains screen
  * - vscodroid.runInTermux          : Opens the Android Run in Termux screen
  * - vscodroid.toggleExtraKeyRow    : Hides or shows the key row above the keyboard
  * - vscodroid.uiScale              : Sets the size of the whole interface
@@ -698,26 +697,6 @@ function activate(context) {
         }
     );
 
-    // -- Toolchains --
-
-    // The Toolchains screen had one way in: the launcher shortcut SplashActivity
-    // publishes. A user who skipped the first-run picker, or who cleared the
-    // shortcut, had no route from inside the editor at all, while the bridge
-    // method and its relay branch have both been there the whole time with no
-    // sender. This is that sender.
-    const toolchainsCmd = vscode.commands.registerCommand(
-        'vscodroid.manageToolchains',
-        async () => {
-            try {
-                await sendBridgeCommand('openToolchainSettings');
-            } catch (/** @type {*} */ err) {
-                vscode.window.showErrorMessage(
-                    vscode.l10n.t('Failed to open Toolchains: {0}', err.message)
-                );
-            }
-        }
-    );
-
     // -- Termux --
 
     // Opens the Android screen where a command for the Termux app is typed and
@@ -1176,21 +1155,6 @@ function activate(context) {
 
         // Unknown (undefined) counts as installed: a record that cannot be read is no
         // reason to refuse, and the shell says plainly when a program is missing.
-        const installed = runner.toolchain && await installedToolchains(context);
-        if (superseded()) return;
-        if (installed && !installed.includes(runner.toolchain)) {
-            const manage = vscode.l10n.t('Manage Toolchains');
-            const choice = await vscode.window.showInformationMessage(
-                vscode.l10n.t('{0} is not installed. Add it from the toolchains screen.', runner.label),
-                manage
-            );
-            if (superseded()) return;
-            if (choice === manage) {
-                await vscode.commands.executeCommand('vscodroid.manageToolchains');
-            }
-            return;
-        }
-
         // save() answers false for a document that was not dirty, so the outcome is read
         // from the document: a failed save must not run the older file on disk.
         await document.save();
