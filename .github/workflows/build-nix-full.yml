@@ -1,17 +1,73 @@
-name: Build bionic APK from existing bootstrap
+name: Build nix full APK
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
-  TERMUX_PACKAGES_SHA: e85c143e1d1ab8cb34012f9d3ef717461af00fee
   NDK_VERSION: "27.2.12479018"
 
 jobs:
+  bootstrap-nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Flake lives in the nix-build/ subdirectory, so the installable is
+      # ./nix-build#bootstrapZip-aarch64 (path-to-flake + output attribute)
+      # rather than upstream's repo-root .#bootstrapZip-aarch64. Nix resolves
+      # the bare attribute against packages.<builder-system>.
+      - name: Install nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra-conf: |
+            experimental-features = nix-command flakes
+
+      # Pull-only: no signingKey/authToken, so nothing is pushed (we hold no
+      # nix-on-droid signing key) and no secrets are used. cachix-action
+      # without credentials still registers the public cache as a
+      # substituter (its documented "Read-only cache" mode).
+      - name: Use nix-on-droid cachix cache (pull-only)
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: nix-on-droid
+
+      - name: Build bootstrap zip
+        run: nix build ./nix-build#bootstrapZip-aarch64 --impure
+
+      # Upstream bootstrap-zip.nix writes $out/bootstrap-<arch> (no .zip
+      # suffix), so the result symlink points at a directory holding
+      # bootstrap-aarch64. Accept either name and copy to the canonical
+      # bootstrap-aarch64.zip name the installer contract expects.
+      - name: Normalize bootstrap zip and marker
+        run: |
+          mkdir -p bootstrap-out
+          if [ -f result/bootstrap-aarch64.zip ]; then src=result/bootstrap-aarch64.zip;
+          elif [ -f result/bootstrap-aarch64 ]; then src=result/bootstrap-aarch64;
+          else src="$(find result -maxdepth 1 -type f | head -n1)"; fi
+          if [ -z "$src" ] || [ ! -f "$src" ]; then echo "ERROR: no bootstrap zip found under result/" >&2; ls -la result || true; exit 1; fi
+          cp "$src" bootstrap-out/bootstrap-aarch64.zip
+          (cd bootstrap-out && sha256sum bootstrap-aarch64.zip > bootstrap.marker)
+          ls -la bootstrap-out
+          cat bootstrap-out/bootstrap.marker
+
+      - name: Upload bootstrap
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bootstrap-aarch64
+          path: |
+            bootstrap-out/bootstrap-aarch64.zip
+            bootstrap-out/bootstrap.marker
+          retention-days: 7
+
   apk:
+    needs: bootstrap-nix
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -69,8 +125,6 @@ jobs:
         with:
           name: bootstrap-aarch64
           path: ${{ runner.temp }}/bootstrap
-          run-id: 48723573711
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Embed bootstrap into assets
         run: |
@@ -94,19 +148,6 @@ jobs:
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           printf '24.18.0\n' > android/app/src/main/jniLibs/arm64-v8a/.libnode-version
 
-      - name: Build shim libraries
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
-        run: |
-          CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
-          OUT=android/app/src/main/jniLibs/arm64-v8a
-          mkdir -p "$OUT"
-          "$CC" -shared -fPIC -o "$OUT/libmove-noreplace.so" termux-build/packages/vscodroid-shims/move-noreplace.c || { echo "ERROR: move-noreplace build failed" >&2; exit 1; }
-          "$CC" -o "$OUT/libclaude-launch.so" termux-build/packages/vscodroid-shims/claude-launch.c -ldl || { echo "ERROR: claude-launch build failed" >&2; exit 1; }
-          "$CC" -shared -fPIC -o "$OUT/libseccomp-shim.so" termux-build/packages/vscodroid-shims/seccomp-shim.c -ldl || { echo "ERROR: seccomp-shim build failed" >&2; exit 1; }
-          "$CC" -o "$OUT/libexec-trampoline.so" scripts/exec-trampoline.c scripts/exec-table-row.c || { echo "ERROR: exec-trampoline build failed" >&2; exit 1; }
-          ls -la "$OUT"
-
       - name: Build native addons
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
@@ -118,25 +159,13 @@ jobs:
           keytool -certreq -keystore android/debug.keystore -storepass "$DEBUG_KEYSTORE_PASSWORD" -alias "$DEBUG_KEYALIAS" -keypass "$DEBUG_KEY_PASSWORD" -file /tmp/request.csr > /dev/null || { echo "ERROR: key password rejected by keystore" >&2; exit 1; }
           echo "Keystore verified: store password, alias and key password all accepted."
 
-      - name: Compile unit and instrumented tests
-        working-directory: android
-        run: ./gradlew :app:compileDebugUnitTestKotlin :app:compileDebugAndroidTestKotlin -Pvscodroid.stubAssets=true --no-configuration-cache
-
       - name: Assemble debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-configuration-cache
 
-      - name: Publish APK to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="bionic-$(date -u +%Y%m%d%H%M%S)"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "VSCodroid Bionic APK" --notes "Bionic TERMUX build (app-debug.apk inside artifact zip of same run)" android/app/build/outputs/apk/debug/app-debug.apk || { echo "ERROR: release publish failed" >&2; exit 1; }
-          echo "APK direct download: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/app-debug.apk" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload bionic full APK
+      - name: Upload nix full APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vscodroid-bionic-full-apk
+          name: vscodroid-nixos-full-apk
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 14

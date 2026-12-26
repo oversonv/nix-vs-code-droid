@@ -139,11 +139,11 @@ BINARY_MAGIC = (
 # attribution. Three families qualify. The glibc-shim stubs carry glibc's
 # DT_NEEDED names but contain none of glibc's code; libexec-trampoline.so is
 # compiled here from scripts/exec-trampoline.c against Bionic alone; the two
-# Claude Code files are compiled here from scripts/claude-launch.c and
-# scripts/seccomp-shim.c, the second freestanding, so it links against no libc
+# Claude Code files are compiled here from scripts/vscodroid-shims/claude-launch.c and
+# scripts/vscodroid-shims/seccomp-shim.c, the second freestanding, so it links against no libc
 # at all -- it is loaded beside musl's and calls the kernel directly;
-# libselfexe.so is compiled here from scripts/selfexe-shim.c against Bionic
-# alone; and so is libmove-noreplace.so, from scripts/move-noreplace.c.
+# libselfexe.so is compiled here from scripts/vscodroid-shims/selfexe-shim.c against Bionic
+# alone; and so is libmove-noreplace.so, from scripts/vscodroid-shims/move-noreplace.c.
 LIBRARIES = {
     # --- built here, MIT, no third-party obligation ---
     "libglibc-shim.so": ("VSCodroid", "MIT"),

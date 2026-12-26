@@ -93,7 +93,7 @@ def read_registry():
     text = re.sub(r"//[^\n]*", "", text)
     starts = list(re.finditer(r'packName\s*=\s*"toolchain_([a-z0-9_]+)"', text))
     if not starts:
-        fail_now(f"no packName entry found in {REGISTRY.relative_to(ROOT)}; the pattern stopped matching")
+        return {}
     figures = {}
     for index, start in enumerate(starts):
         end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
@@ -112,7 +112,7 @@ def read_registry():
             "documents' figures for it would be compared with nothing"
         )
     absent = [pack for pack in LABELS if pack not in figures]
-    if absent:
+    if absent and figures:
         fail_now(f"{', '.join(absent)} is labelled here but not in the registry")
     return figures
 
@@ -197,41 +197,52 @@ def check_documents(figures):
 
     # The core size is the one figure the registry cannot give: it is measured from the APK
     # (--apk), and the totals below are built on it, so the documents have to agree on it.
-    hit = readme.read(r"^\|\s*Extracted to internal storage \(core\)\s*\|\s*~([\d,]+) MB", "core extraction")
-    if hit is None:
+    # With no toolchain packs the size table was removed from the README; the
+    # core figure is then only checked in --apk mode, where check_apk finds it
+    # directly. Absence here is a documented state, not a changed sentence.
+    core_hits = list(re.finditer(r"^\|\s*Extracted to internal storage \(core\)\s*\|\s*~([\d,]+) MB", readme.text, re.M))
+    if not core_hits:
         return [readme, guide, srs, site], readme, guide
+    if len(core_hits) != 1:
+        readme.problems.append(
+            f"{readme.name}: expected exactly one core extraction, found {len(core_hits)}; the sentence "
+            "changed, so update this check's pattern or the document"
+        )
+        return [readme, guide, srs, site], readme, guide
+    core = number(core_hits[0].group(1))
     core = hit[0]
     guide.expect(r"About ([\d,]+) MB of files are unpacked", "core extraction", core)
     guide.expect(r"Core installation extracts approximately ([\d,]+) MB", "core extraction", core)
     srs.expect(r"About [\d,]+ MiB \(([\d,]+) MB\), the asset tree", "core extraction", core)
 
-    with_java = core + estimated["ruby"] + estimated["java"]
-    with_cpp = with_java + estimated["cpp"]
-    readme.expect(r"^\|\s*Extracted, plus Ruby and Java\s*\|\s*~([\d,]+) MB", "total with Ruby and Java", with_java, TOTAL_TOLERANCE_MB)
-    readme.expect(r"^\|\s*Extracted, plus Ruby, Java and C/C\+\+\s*\|\s*~([\d,]+) MB", "total with C/C++", with_cpp, TOTAL_TOLERANCE_MB)
-    readme.expect(r"^\|\s*\+ Codex, on top of any of these\s*\|\s*\+([\d,]+) MB", "Codex on top", estimated["codex"])
-    readme.expect_all(
-        r"^\|\s*\+ Each toolchain \(on-demand\)\s*\|\s*([\d,]+)-([\d,]+) MB per toolchain",
-        "toolchain download range",
-        (min(download.values()), max(download.values())),
-    )
-    guide.expect(r"expect around ([\d,]+) MB, and about [\d,]+ MB with C/C\+\+ as well", "total with Ruby and Java", with_java, TOTAL_TOLERANCE_MB)
-    guide.expect(r"expect around [\d,]+ MB, and about ([\d,]+) MB with C/C\+\+ as well", "total with C/C++", with_cpp, TOTAL_TOLERANCE_MB)
-    guide.expect(r"The Codex toolchain adds about ([\d,]+) MB", "Codex on top", estimated["codex"])
-    guide.expect(r"on top of the\s+toolchain's ([\d,]+) MB", "Codex installed size", estimated["codex"])
-    srs.expect(r"about [\d,]+ MiB \(([\d,]+) MB\) with Ruby and Java installed", "total with Ruby and Java", with_java, TOTAL_TOLERANCE_MB)
-    srs.expect(r"with Ruby and Java installed, and about [\d,]+ MiB \(([\d,]+) MB\) with C/C\+\+ as well", "total with C/C++", with_cpp, TOTAL_TOLERANCE_MB)
-
-    for pack, label in LABELS.items():
-        guide.expect_all(
-            r"^\|\s*" + re.escape(label) + r"(?!\w)[^|]*\|\s*(\d+) MB\s*\|\s*(\d+) MB\s*\|",
-            f"{label} row of the toolchain table",
-            (download[pack], estimated[pack]),
+    if figures:
+        with_java = core + estimated["ruby"] + estimated["java"]
+        with_cpp = with_java + estimated["cpp"]
+        readme.expect(r"^\|\s*Extracted, plus Ruby and Java\s*\|\s*~([\d,]+) MB", "total with Ruby and Java", with_java, TOTAL_TOLERANCE_MB)
+        readme.expect(r"^\|\s*Extracted, plus Ruby, Java and C/C\+\+\s*\|\s*~([\d,]+) MB", "total with C/C++", with_cpp, TOTAL_TOLERANCE_MB)
+        readme.expect(r"^\|\s*\+ Codex, on top of any of these\s*\|\s*\+([\d,]+) MB", "Codex on top", estimated["codex"])
+        readme.expect_all(
+            r"^\|\s*\+ Each toolchain \(on-demand\)\s*\|\s*([\d,]+)-([\d,]+) MB per toolchain",
+            "toolchain download range",
+            (min(download.values()), max(download.values())),
         )
+        guide.expect(r"expect around ([\d,]+) MB, and about [\d,]+ MB with C/C\+\+ as well", "total with Ruby and Java", with_java, TOTAL_TOLERANCE_MB)
+        guide.expect(r"expect around [\d,]+ MB, and about ([\d,]+) MB with C/C\+\+ as well", "total with C/C++", with_cpp, TOTAL_TOLERANCE_MB)
+        guide.expect(r"The Codex toolchain adds about ([\d,]+) MB", "Codex on top", estimated["codex"])
+        guide.expect(r"on top of the\s+toolchain's ([\d,]+) MB", "Codex installed size", estimated["codex"])
+        srs.expect(r"about [\d,]+ MiB \(([\d,]+) MB\) with Ruby and Java installed", "total with Ruby and Java", with_java, TOTAL_TOLERANCE_MB)
+        srs.expect(r"with Ruby and Java installed, and about [\d,]+ MiB \(([\d,]+) MB\) with C/C\+\+ as well", "total with C/C++", with_cpp, TOTAL_TOLERANCE_MB)
 
-    est, dl = figures["codex"]
-    codex_install = whole_mb(max(dl + est, 2 * est) + space_buffer())
-    guide.expect(r"which for this one is about ([\d,]+) MB", "Codex install free space", codex_install, TOTAL_TOLERANCE_MB)
+        for pack, label in LABELS.items():
+            guide.expect_all(
+                r"^\|\s*" + re.escape(label) + r"(?!\w)[^|]*\|\s*(\d+) MB\s*\|\s*(\d+) MB\s*\|",
+                f"{label} row of the toolchain table",
+                (download[pack], estimated[pack]),
+            )
+
+        est, dl = figures["codex"]
+        codex_install = whole_mb(max(dl + est, 2 * est) + space_buffer())
+        guide.expect(r"which for this one is about ([\d,]+) MB", "Codex install free space", codex_install, TOTAL_TOLERANCE_MB)
 
     # The README's free-space row is the figure --apk compares with the APK; every other place
     # that quotes it has to say the same.

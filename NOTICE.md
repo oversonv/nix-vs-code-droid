@@ -248,26 +248,15 @@ built from Code - OSS (MIT) as listed above, based on VSCodroid by
 Yudhi Armyndharis (MIT, see `LICENSE`). Termux-derived packages retain
 their upstream licenses (GPL/LGPL/MIT per package, see `licenses/`).
 
-## Snowman
+## Nix fork additions (vscodroid.nixos)
 
-Snowman (profile-based Debian package manager, https://github.com/oversonv/snowman, released
-binaries v1.0.2/v1.0.3) is integrated into the bootstrap: the `snowman-android-arm64` binary is
-downloaded from GitHub Releases by the `snowman-update` script and installed into the app prefix.
-Snowman itself is MIT-licensed; see `licenses/LICENSE.snowman` (Copyright (c) 2026 oversonv).
-
-## Bionic fork additions (com.vscodroid.bionic)
-
-The bionic build rebuilds the termux-packages closure for prefix
-`/data/data/com.vscodroid.bionic/files/usr` (see `termux-build/` and
-`MIGRATION/TERMUX_MODEL.md`). Components and licenses in the closure
-(`termux-build/packages.txt`, 97 packages at the pinned commit) keep their
-upstream licenses as recorded by their termux-packages recipes; in
-particular: termux-exec (GPL-3.0, see the termux-exec-package repository),
-termux-tools and termux-core (GPL-3.0), nodejs-lts (MIT), openssl (Apache-2.0),
-bash/git/tmux/make/ripgrep/openssh/python/ruby (their upstream licenses).
-The vscodroid-shims sources in `termux-build/packages/vscodroid-shims/` are
-this project's own MIT-licensed code, derived from the former `scripts/`
-shim sources.
+The Nix build vendors a fork of nix-community/nix-on-droid under
+`nix-build/` (MIT; see `nix-build/LICENSE`, `nix-build/AUTHORS` and
+`nix-build/FORK-NOTES.md` for provenance and every deviation). The
+bootstrap is built for prefix `/data/data/vscodroid.nixos/files/usr`;
+components inside it keep their upstream licenses as recorded by their
+nixpkgs recipes. The vscodroid-shims sources in
+`scripts/vscodroid-shims/` are this project's own MIT-licensed code.
 
 ## Android NDK
 
