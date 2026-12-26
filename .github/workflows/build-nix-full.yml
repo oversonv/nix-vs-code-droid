@@ -11,7 +11,10 @@ env:
 
 jobs:
   bootstrap-nix:
-    runs-on: ubuntu-latest
+    # Native aarch64: the vendored bootstrap derivation (closureInfo over
+    # the target closure) declares system aarch64-linux, so it cannot be
+    # built as a cross derivation on x86_64 ("platform mismatch").
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
       - name: Checkout
@@ -26,7 +29,7 @@ jobs:
       - name: Install nix
         uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
         with:
-          extra-conf: |
+          extra_nix_config: |
             experimental-features = nix-command flakes
 
       # Pull-only: no signingKey/authToken, so nothing is pushed (we hold no
