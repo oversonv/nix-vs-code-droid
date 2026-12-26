@@ -13,10 +13,24 @@
 
 let
   nativeSystem = if _nativeSystem == null then system else _nativeSystem;
-  nixDirectory = callPackage ./nix-directory.nix { inherit system; };
-  initialPackageInfo = import "${nixDirectory}/nix-support/package-info.nix";
 
   pkgs = import nixpkgs { system = nativeSystem; };
+
+  # Nixpkgs' static Nix package runs functional install checks that expect a
+  # complete test environment. We only need nix-store as a host-side tool for
+  # bootstrap DB setup; those checks fail with Error 127 on the arm runner.
+  pkgsStaticNoChecks = pkgs.pkgsStatic // {
+    nix = pkgs.pkgsStatic.nix.overrideAttrs (_: {
+      doCheck = false;
+      doInstallCheck = false;
+    });
+  };
+
+  nixDirectory = callPackage ./nix-directory.nix {
+    inherit system;
+    pkgsStatic = pkgsStaticNoChecks;
+  };
+  initialPackageInfo = import "${nixDirectory}/nix-support/package-info.nix";
 
   # FORK (vscodroid.nixos): packages for the *target* system (e.g.
   # aarch64-linux), realised on the builder via substituters
@@ -122,6 +136,7 @@ let
   customPkgs = {
     bootstrap = callPackage ./bootstrap.nix {
       inherit seededClosure seededSessionInit;
+      pkgsStatic = pkgsStaticNoChecks;
       seededTop = pkgs.lib.concatStringsSep " " (map (p: "${p}") seededPackages);
     };
     bootstrapZip = callPackage ./bootstrap-zip.nix { };
