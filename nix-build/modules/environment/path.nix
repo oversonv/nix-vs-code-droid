@@ -72,10 +72,11 @@ in
         pkgs.coreutils
         pkgs.less # since nix tools really want a pager available, #27
         config.nix.package
-        # FORK (vscodroid.nixos): extended defaults (nodejs_24: the editor
-        # server now runs the Nix-provided Node; no bundled libnode.so)
+        # FORK (vscodroid.nixos): extended defaults (nodejs_22: editor server
+        # runs Nix Node; pinned nixpkgs-for-bootstrap tops out at
+        # nodejs_22, and native addons must be built for this major)
         pkgs.git
-        pkgs.nodejs_24
+        pkgs.nodejs_22
         pkgs.python3
         pkgs.ripgrep
         pkgs.tmux

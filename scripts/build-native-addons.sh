@@ -35,15 +35,18 @@ OUTPUT_ROOT="${OUTPUT_ROOT:-$ROOT_DIR/android/app/src/main/assets/vscode-reh}"
 # ZEROMQ_PREBUILD in Environment.kt, relative to filesDir.
 ZEROMQ_OUTPUT="${ZEROMQ_OUTPUT:-$ROOT_DIR/android/app/src/main/assets/usr/lib/node-addons/zeromq}"
 
-# Must have the major of remote/.npmrc `target` at the VS Code tag and of the
-# bundled libnode.so. NODE_MODULE_VERSION moves with the major, and a different
-# one gets every addon here rejected at load with no useful message: terminals
-# stop working and the log says only that a module could not be loaded. The rest
-# of the version may differ, and does at the 1.141.2 pin (`target` 24.21.0,
-# these headers 24.18.0). The check at the end compares the major of these
-# headers with the runtime actually being shipped, so those two cannot drift
-# apart silently; nothing here reads remote/.npmrc.
-NODE_VERSION="${NODE_VERSION:-24.18.0}"
+# FORK (vscodroid.nixos): the editor server now runs the Nix-provided
+# Node (nodejs_22 from the pinned nixpkgs-for-bootstrap, which has no
+# nodejs_24), so addons are built for major 22. NODE_MODULE_VERSION moves
+# with the major, and a different one gets every addon here rejected at
+# load with no useful message: terminals stop working and the log says
+# only that a module could not be loaded. The check at the end compares
+# the major of these headers with the runtime marker (.libnode-version
+# written by CI), so those two cannot drift apart silently; nothing
+# here reads remote/.npmrc. NOTE: upstream VS Code 1.141.2 declares
+# target 24.21.0 -- running its server on Node 22 is a deliberate fork
+# deviation forced by the 24.05 pin; verify on device.
+NODE_VERSION="${NODE_VERSION:-22.24.0}"
 
 # What node-v$NODE_VERSION-headers.tar.gz must hash to, for the version on the
 # line above; move the two together. Recorded here rather than read from
@@ -57,7 +60,7 @@ NODE_VERSION="${NODE_VERSION:-24.18.0}"
 # all it does is stop changing afterwards. SHASUMS256.txt is still read below,
 # only to say whether a mismatch is a bad download or a pin left behind by a
 # version bump.
-NODE_HEADERS_SHA256="6c7d41d83c3481d2301115b8ce4a44b7d4fbfa52859b1aac14f445d460137887"
+NODE_HEADERS_SHA256="f4a0e9f27df462f6a72eadc685fc5088fe2824191cdc8a370e1c24c3144a8e12"
 
 TARGET=aarch64-linux-android
 # One level above the app's minSdk, which is 29, and on purpose: libc++'s headers

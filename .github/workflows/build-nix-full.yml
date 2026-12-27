@@ -152,13 +152,13 @@ jobs:
       # profile on device ($filesDir/usr/seeded-profile/bin/node). The addon
       # build still needs a version to pair its headers against, and
       # scripts/build-native-addons.sh compares majors only, reading this
-      # marker first, so this declares major 24 -- the major the Nix profile
-      # must provide (nodejs_24; not yet in nix-build seededPackages, which
-      # the nix lane owns). 24.18.0 matches that script's pinned headers.
+      # marker first, so this declares major 22 -- the major the Nix profile
+      # provides (nodejs_22 from pinned nixpkgs-for-bootstrap, which has no
+      # nodejs_24). 22.24.0 matches that script's pinned headers.
       - name: Record Nix Node version for addon pairing
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          printf '24.18.0\n' > android/app/src/main/jniLibs/arm64-v8a/.libnode-version
+          printf '22.24.0\n' > android/app/src/main/jniLibs/arm64-v8a/.libnode-version
 
       - name: Build native addons
         env:

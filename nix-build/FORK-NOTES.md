@@ -84,9 +84,9 @@ file:line refers to rev `3264519` above.
 - File: `modules/environment/path.nix` (upstream :66-74)
 - Upstream defaults: `nix-on-droid` (callPackage), `bashInteractive`,
   `cacert`, `coreutils`, `less`, `config.nix.package` (nix).
-- Fork adds: `pkgs.git`, `pkgs.nodejs_24`, `pkgs.python3`, `pkgs.ripgrep`,
+- Fork adds: `pkgs.git`, `pkgs.nodejs_22`, `pkgs.python3`, `pkgs.ripgrep`,
   `pkgs.tmux`, `pkgs.gnumake`, `pkgs.openssh`.
-- Node.js comes from the Nix profile (`nodejs_24`, matching the native
+- Node.js comes from the Nix profile (`nodejs_22` from the pinned nixpkgs-for-bootstrap, matching the native
   addon ABI major the CI marker declares); there is no bundled
   `libnode.so` in the APK. The editor server is spawned through the Nix
   profile tools; see `Environment.getNodePath`.

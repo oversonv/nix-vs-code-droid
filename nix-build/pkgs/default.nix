@@ -77,7 +77,7 @@ let
     targetPkgs.less
     targetPkgs.nix
     targetPkgs.git
-    targetPkgs.nodejs_24
+    targetPkgs.nodejs_22
     targetPkgs.python3
     targetPkgs.ripgrep
     targetPkgs.tmux
