@@ -842,8 +842,18 @@ class ProcessManager internal constructor(
         // It forwards extensions-dir, user-data-dir, server-data-dir and logsPath,
         // and supplies the remaining editor flags.
         val heapMb = heapCeilingForDevice()
-        val command = listOf(
-            nodePath,
+        // Nix profile tools are guest-view symlinks into /nix/store; the
+        // host process must enter through bin/login (proot) to execute
+        // them. getHostToolCommand collapses to the bare tool path when
+        // no Nix bootstrap is installed.
+        // nixOnDroid login-inner execs "$@" only after sourcing the
+        // seeded/real profile; the tool path must be guest-absolute so
+        // /usr/bin/env finds it inside proot. login was already probed
+        // by getHostToolCommand, so this only fires on the host path
+        // when bootstrap is absent (tool path is then a filesDir path
+        // and is used verbatim by the else branch below).
+        val nodeCommand = Environment.getHostToolCommand(context, nodePath)
+        val command = nodeCommand + listOf(
             "--max-old-space-size=$heapMb",
             serverScript,
             "--host=127.0.0.1",
@@ -1667,7 +1677,12 @@ class ProcessManager internal constructor(
             val owned = mutableListOf<Int>()
             val uid = context.applicationInfo.uid
             if (uid <= 0) return
+            // The editor runs inside proot (login): its argv[0] as seen in /proc
+            // is the in-guest profile node path, whose canonical form on the
+            // host is the store path under $filesDir/usr/nix/store. Accept
+            // either spelling when reaping an unrecorded editor.
             val node = File(Environment.getNodePath(context)).canonicalPath
+            val nodeHostStore = File(context.filesDir, "usr$node").canonicalPath
             val entry = File(Environment.getServerDir(context), "vscode-reh/out/server-main.js").canonicalPath
             val uidPattern = Regex("(?m)^Uid:\\s+(\\d+)")
             val started = System.nanoTime()
@@ -1684,7 +1699,8 @@ class ProcessManager internal constructor(
                     if ("VSCODROID_SERVER_RUN_ID=$runId" !in environment.split('\u0000')) continue
                     val arguments = readProcFile(directory.resolve("cmdline").toFile(), 16384)
                         ?.split('\u0000') ?: continue
-                    if (arguments.firstOrNull()?.let { File(it).canonicalPath } != node ||
+                    val argv0 = arguments.firstOrNull()?.let { File(it).canonicalPath }
+                    if ((argv0 != node && argv0 != nodeHostStore) ||
                         arguments.drop(1).firstOrNull { !it.startsWith('-') }
                             ?.let { File(it).canonicalPath } != entry
                     ) continue

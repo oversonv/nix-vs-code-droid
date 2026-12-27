@@ -703,21 +703,22 @@ class FirstRunSetup(
             if (isUpgrade) pruneDroppedBuiltInExtensions()
 
             reportProgress(context.getString(R.string.setup_step_git), 82)
-            // Bundled-git setup only. setupGitCoreImpl relinks entries under
-            // usr/lib/git-core into nativeLibraryDir and chmods the regular
-            // files there; under a Nix bootstrap git-core is Nix-managed
-            // (store/.l2s links), so running it would rewrite Nix's links.
-            // shouldRunBundledGitCoreSetup() is that guard (see its comment).
+            // setupGitCoreImpl is now a no-op (bundled git is gone; a Nix
+            // git-core is Nix-managed and must never be relinked). The
+            // shouldRunBundledGitCoreSetup() guard is kept at this call
+            // site and in the setupGitCore() delegate: it is harmless
+            // (it can only gate a no-op) and removing it is not required
+            // for coherence.
             if (shouldRunBundledGitCoreSetup()) {
                 setupGitCore()
             }
 
             reportProgress(context.getString(R.string.setup_step_symlinks), 85)
-            // Unconditional, even when the Nix bootstrap is installed: the
-            // server side needs the bundled node/git/rg symlinks into
-            // nativeLibraryDir regardless of where the terminal's tools come
-            // from (hybrid decision). Both impls skip any tool whose native
-            // library is absent, so this is a no-op for a tool not bundled.
+            // setupToolSymlinksImpl is now a no-op (bundled tools are
+            // gone; tools resolve from the Nix profile bins). The call is
+            // kept so the setup flow is unchanged.
+            // setupRipgrepVscodeSymlink repoints the server-tree rg at
+            // the Nix profile ripgrep.
             setupToolSymlinks()
             setupRipgrepVscodeSymlink()
             // Also here, not only in SplashActivity's always-run block: that
@@ -729,7 +730,7 @@ class FirstRunSetup(
             createBashrc()
             createBashProfile()
             createTmuxConf()
-            // Unconditional for the same reason as setupToolSymlinks above:
+            // Unconditional:
             // the server side needs the npm/pip/claude .bashrc wrappers even
             // under a Nix bootstrap. createNpmWrappersImpl already returns
             // early when usr/lib/node_modules/npm was not extracted.

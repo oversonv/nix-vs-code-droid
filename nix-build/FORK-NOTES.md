@@ -84,10 +84,12 @@ file:line refers to rev `3264519` above.
 - File: `modules/environment/path.nix` (upstream :66-74)
 - Upstream defaults: `nix-on-droid` (callPackage), `bashInteractive`,
   `cacert`, `coreutils`, `less`, `config.nix.package` (nix).
-- Fork adds: `pkgs.git`, `pkgs.python3`, `pkgs.ripgrep`, `pkgs.tmux`,
-  `pkgs.gnumake`, `pkgs.openssh`.
-- Explicitly NOT added: `nodejs` (bundled jniLibs node stays; coordinator
-  decision pending).
+- Fork adds: `pkgs.git`, `pkgs.nodejs_24`, `pkgs.python3`, `pkgs.ripgrep`,
+  `pkgs.tmux`, `pkgs.gnumake`, `pkgs.openssh`.
+- Node.js comes from the Nix profile (`nodejs_24`, matching the native
+  addon ABI major the CI marker declares); there is no bundled
+  `libnode.so` in the APK. The editor server is spawned through the Nix
+  profile tools; see `Environment.getNodePath`.
 - The same list is mirrored for the seeded profile in `pkgs/default.nix`
   (`seededPackages`, deviation 6). Keep the two lists in sync when rebasing.
 - Substituters unchanged (`modules/environment/nix.nix:154-163`:

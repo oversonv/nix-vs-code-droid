@@ -89,6 +89,12 @@ class UpdateSettingsPathsTest {
 
         settingsFile = File(Environment.getMachineSettingsPath(context))
         settingsFile.parentFile?.mkdirs()
+        // The farm bash the Nix-first resolution names; without it the
+        // refreshed bash profile falls back to /system/bin/sh.
+        File(filesDir, "usr/seeded-profile/bin/bash").apply {
+            parentFile.mkdirs()
+            writeText("")
+        }
         settingsFile.writeText(settingsText("$oldNativeLibDir/libbash.so"))
     }
 
@@ -96,7 +102,7 @@ class UpdateSettingsPathsTest {
     fun tearDown() = unmockkAll()
 
     /**
-     * The profile has to name the `usr/bin/bash` symlink, not the `.so` it points at:
+     * The profile has to name a file called `bash` (the seeded farm bash), not a `.so`:
      * the ptyHost decides whether to inject shell integration by switching on the
      * executable's basename, and `libbash.so` matches nothing. Asserting on the
      * basename rather than the whole string is deliberate: the directory is allowed
@@ -127,7 +133,10 @@ class UpdateSettingsPathsTest {
         FirstRunSetup(context).updateSettingsNativeLibPaths()
 
         assertTrue(Files.isSymbolicLink(settingsFile.toPath()), "the link was replaced by a copy")
-        assertTrue(theirs.readText().contains("$nativeLibDir/libgit.so"), "the refresh went somewhere the workbench does not read")
+        assertTrue(
+            theirs.readText().contains(""""git.path": "${Environment.getGitPath(context)}""""),
+            "the refresh went somewhere the workbench does not read",
+        )
         assertTrue(theirs.readText().contains("\"workbench.colorTheme\": \"Monokai\""), "their setting did not survive")
     }
 
@@ -151,7 +160,12 @@ class UpdateSettingsPathsTest {
             written.contains(oldNativeLibDir),
             "the previous install directory survived the refresh",
         )
-        assertTrue(written.contains("$nativeLibDir/libgit.so"), "git.path was not refreshed")
+        val gitPath = Environment.getGitPath(context)
+        assertTrue(
+            written.contains(""""git.path": "$gitPath""""),
+            "git.path was not refreshed onto the Nix profile git: $gitPath",
+        )
+        assertFalse(gitPath.endsWith(".so"), "git.path still names the bundled library: $gitPath")
         verify { Logger.i(any(), match { it.contains("Refreshed managed paths") }) }
     }
 

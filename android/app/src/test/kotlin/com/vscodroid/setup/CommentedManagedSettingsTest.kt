@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class CommentedManagedSettingsTest {
-    private val shell = "/data/user/0/com.vscodroid/files/usr/bin/bash"
-    private val git = "/data/app/current/lib/arm64/libgit.so"
+    private val shell = "/data/user/0/com.vscodroid/files/usr/bin/login"
+    private val bashProfile = "/data/user/0/com.vscodroid/files/usr/seeded-profile/bin/bash"
+    private val git = "/data/user/0/com.vscodroid/files/usr/seeded-profile/bin/git"
+    private val python = "/data/user/0/com.vscodroid/files/usr/seeded-profile/bin/python3"
     private val wrapper = "/data/user/0/com.vscodroid/files/usr/bin/node"
 
     private fun activeLine(text: String, key: String, value: String): Boolean =
@@ -27,7 +29,7 @@ $comment
     "python.locator": "js",
     "python.useEnvironmentsExtension": false
 }"""
-            val after = refreshManagedPaths(before, shell, git, wrapper) ?: before
+            val after = refreshManagedPaths(before, shell, git, wrapper, python, bashProfile) ?: before
             assertTrue(after.contains(comment), "the commented examples changed")
             assertTrue(activeLine(after, "claudeCode.claudeProcessWrapper", "\"$wrapper\""))
             assertTrue(activeLine(after, "extensions.verifySignature", "false"))
@@ -43,7 +45,7 @@ $comment
     "claudeCode.claudeProcessWrapper": "$wrapper",
     "extensions.verifySignature": false
 }"""
-        val paths = refreshManagedPaths(before, shell, git, wrapper) ?: before
+        val paths = refreshManagedPaths(before, shell, git, wrapper, python, bashProfile) ?: before
         val after = settingsWithLayoutDefaults(paths, compactScreen = true) ?: paths
         assertTrue(after.contains(comment), "the commented examples changed")
         assertTrue(activeLine(after, "python.locator", "\"js\""))
@@ -70,12 +72,12 @@ $parked
     "vscodroid.layout.compactScreen": /* layout prefix */ false
 }"""
 
-        val paths = requireNotNull(refreshManagedPaths(before, shell, git, wrapper))
+        val paths = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile))
         val after = requireNotNull(settingsWithLayoutDefaults(paths, compactScreen = true))
 
         assertTrue(after.contains(parked))
         for ((prefix, value) in listOf(
-            "git" to "\"$git\"", "shell" to "\"$shell\"", "args" to "[]",
+            "git" to "\"$git\"", "shell" to "\"$bashProfile\"", "args" to "[]",
             "integration" to "true", "wrapper" to "\"$wrapper\"",
             "locator" to "\"js\"", "environment" to "false", "layout" to "true",
         )) {
@@ -98,6 +100,6 @@ $parked
     "python.useEnvironmentsExtension": false
 }"""
 
-        assertNull(refreshManagedPaths(before, shell, git, wrapper))
+        assertNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile))
     }
 }

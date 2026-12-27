@@ -1,5 +1,6 @@
 package com.vscodroid.setup
 
+import android.content.Context
 import com.vscodroid.util.Environment
 import com.vscodroid.util.Logger
 import java.io.File
@@ -44,6 +45,8 @@ internal fun FirstRunSetup.refreshSettings(settingsFile: File) {
             Environment.getTerminalShellPath(context),
             Environment.getGitPath(context),
             Environment.getClaudeLauncherPath(context),
+            pythonPath = nixProfilePythonPath(context),
+            bashProfilePath = Environment.getBashProfilePath(context),
         )
         // Only once the library is on disk. A preload the linker cannot find
         // aborts every exec in that environment, the shell included, so the
@@ -193,6 +196,23 @@ internal fun FirstRunSetup.migrateSettingsToMachinePathImpl() {
 
 /** Where this app wrote settings.json before the workbench's machine path; see [migrateSettingsToMachinePath]. */
 internal fun FirstRunSetup.legacySettingsFile() = File(context.filesDir, "home/.vscodroid/User/settings.json")
+
+
+/**
+ * The Nix-profile Python to name as `python.defaultInterpreterPath`.
+ *
+ * COORDINATION POINT: `Environment` exposes the generic
+ * `getProfileToolPath(context, name)` (seeded farm `bin` when the farm dir
+ * exists, else `home/.nix-profile/bin`) but no dedicated Python helper, so
+ * this delegates to that generic helper — the identical fallback rule its
+ * node/git helpers use — rather than recomputing the paths from
+ * `context.filesDir` here. The coordinator should dedupe this into a single
+ * `Environment.getPythonPath(context)` if/when that named helper lands.
+ * Never the old bundled `usr/bin/python3` symlink: bundled symlinks are no
+ * longer created and the APK ships no jniLibs Python.
+ */
+internal fun nixProfilePythonPath(context: Context): String =
+    Environment.getProfileToolPath(context, "python3")
 
 
 internal fun FirstRunSetup.createDefaultSettingsImpl() {
@@ -398,7 +418,7 @@ internal fun FirstRunSetup.writeDefaultSettings(): Boolean {
             "update.showReleaseNotes": false,
             "security.workspace.trust.enabled": false,
             "python.languageServer": "Jedi",
-            "python.defaultInterpreterPath": "${context.filesDir.absolutePath}/usr/bin/python3",
+            "python.defaultInterpreterPath": "${nixProfilePythonPath(context)}",
             "python.locator": "js",
             "python.useEnvironmentsExtension": false,
             "claudeCode.claudeProcessWrapper": "${Environment.getClaudeLauncherPath(context)}",
@@ -470,30 +490,67 @@ internal fun FirstRunSetup.writeDefaultSettings(): Boolean {
 
 
 /**
- * The bundled bash inside the terminal profile, and the bundled git. Both are
- * anchored on their key and match only a nativeLibraryDir value, so a path the
- * user chose themselves is left alone.
+ * The bash terminal profile's path. Anchored on its key and fenced to the
+ * `[^{}]` block, so a sibling profile's path is never rewritten as bash's.
  *
- * The character class excludes braces deliberately: an earlier release used
- * `/data/app/[^"]+/lib/[^"]+`, whose tail ran straight past the directory and
- * swallowed the binary filename, leaving the terminal profile pointing at a
- * directory (issue #3). Every quantifier here is fenced by the delimiter it
- * must not cross.
+ * Two app-written shapes match, and only those, so a path the user chose
+ * themselves is left alone:
+ *
+ *  - a `nativeLibraryDir` value (`/data/app/.../libbash.so` and kin from the
+ *    releases that named the library directly), and
+ *  - the bundled symlink this app maintained (`files/usr/bin/bash`, or a
+ *    `usr/bin/login` an earlier Nix-era build aliased into this profile),
+ *    under either data-dir spelling.
+ *
+ * Both are repointed by [refreshManagedPaths] to the Nix-profile bash (the
+ * seeded farm's `bin/bash`, else `/system/bin/sh` via
+ * `Environment.getBashProfilePath`), never to the `nix` profile's `login`:
+ * the two profiles are distinct, and `login`'s basename buys no shell
+ * integration. The character class excludes braces deliberately: an earlier
+ * release used `/data/app/[^"]+/lib/[^"]+`, whose tail ran straight past the
+ * directory and swallowed the binary filename, leaving the terminal profile
+ * pointing at a directory (issue #3). Every quantifier here is fenced by the
+ * delimiter it must not cross. The bridge before the profile name —
+ * `(?:[^{}]|\{[^{}]*\})*?` — may span complete sibling profile objects (the
+ * app's own template writes `nix` before `bash`) but stops at the profiles
+ * object's closing brace, so a `"bash"` key elsewhere in the file, and a
+ * sibling's `path`, are never reached.
  */
 private val LEGACY_BASH_PROFILE_PATH = Regex(
-    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{\s*"bash"\s*:\s*\{[^{}]*?"path"\s*:\s*)"/data/app/[^"]*["]"""
+    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?"bash"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:bash|login))\""""
 )
 
 /**
  * The Nix terminal profile's path, same anchoring rule: only a value this
- * app wrote (a filesDir `usr/bin/login` or `usr/bin/bash` under either data-dir
- * spelling) is refreshed; a path the user chose themselves is left alone.
+ * app wrote is refreshed — a `nativeLibraryDir` library value, or a filesDir
+ * `usr/bin/login`/`usr/bin/bash` under either data-dir spelling — and a path
+ * the user chose themselves is left alone. Repointed to
+ * `Environment.getTerminalShellPath` (the Nix bootstrap `login` when present,
+ * else the bash fallback).
  */
 private val NIX_PROFILE_PATH = Regex(
-    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{\s*"nix"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:login|bash))\""""
+    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?"nix"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:login|bash))\""""
 )
 
-private val GIT_PATH = Regex("""("git\.path"\s*:\s*)"/data/app/[^"]*["]""")
+/**
+ * `git.path`, same rule: only an app-written bundled location refreshes — a
+ * `nativeLibraryDir` `libgit.so` value or the old `files/usr/bin/git`
+ * symlink — onto `Environment.getGitPath`, which now resolves to the Nix
+ * profile's git. A user-chosen path (e.g. `/system/bin/git`) never matches.
+ */
+private val GIT_PATH = Regex(
+    """("git\.path"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/git)\""""
+)
+
+/**
+ * `python.defaultInterpreterPath`, same rule: only an app-written bundled
+ * location refreshes — a `nativeLibraryDir` `libpython.so` value or the old
+ * `files/usr/bin/python3` symlink — onto [nixProfilePythonPath]. A
+ * user-chosen interpreter never matches.
+ */
+private val PYTHON_INTERPRETER_PATH = Regex(
+    """("python\.defaultInterpreterPath"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/python3)\""""
+)
 
 
 /**
@@ -502,7 +559,7 @@ private val GIT_PATH = Regex("""("git\.path"\s*:\s*)"/data/app/[^"]*["]""")
  * profile the user has since edited is left as they wrote it.
  */
 private val LEGACY_PROFILE_ARGS = Regex(
-    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{\s*"bash"\s*:\s*\{[^{}]*?"args"\s*:\s*)\["-i"\]"""
+    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?"bash"\s*:\s*\{[^{}]*?"args"\s*:\s*)\["-i"\]"""
 )
 
 private val SHELL_INTEGRATION_OFF = Regex(
@@ -662,16 +719,20 @@ private fun firstPropertyIndent(content: String, brace: Int): String? =
  * Reconciles the settings.json values this app manages, returning the updated
  * document or `null` when nothing needed changing.
  *
- * Two of the jobs are about paths. `git.path` still embeds `nativeLibraryDir`,
- * which a reinstall moves, so it is re-pointed whenever it has gone stale. The
- * terminal profile is instead migrated *off* it and onto `usr/bin/bash`, which
- * `setupToolSymlinks()` already repairs on every launch, and after that move the
- * pattern no longer matches and the profile never goes stale again.
+ * Two of the jobs are about paths. App-written bundled locations — a
+ * `nativeLibraryDir` `lib*.so` value left by an older reinstall shape, or the
+ * `files/usr/bin/{bash,login,python3,git}` symlinks this app used to maintain
+ * and no longer creates — are re-pointed onto their Nix-profile equivalents
+ * (`git.path`, `python.defaultInterpreterPath`, and the two terminal
+ * profiles), while a path the user chose is never matched. After that move
+ * the patterns no longer match the new values, so nothing here fires again.
  *
- * The move carries the other two halves of the shell-integration fix with it,
- * because all three were written by the same release. Bundling them keeps the
- * migration one-shot: once the path is off `/data/app/`, nothing here fires
- * again, so a user who later turns shell integration back off keeps it off.
+ * The bash-profile move carries the other two halves of the shell-integration
+ * fix with it, because all three were written by the same release. Bundling
+ * them keeps the migration one-shot: once the path is off the bundled
+ * locations, nothing here fires again, so a user who later turns shell
+ * integration back off keeps it off. The `nix` profile's move carries neither
+ * half: `login` matches no integration case and integration stays off there.
  *
  * The remaining values are not migrations. They are inserted when absent rather
  * than only refreshed, so they reach installs made before the setting existed:
@@ -693,11 +754,21 @@ internal fun refreshManagedPaths(
     shellPath: String,
     gitPath: String,
     claudeWrapper: String,
+    pythonPath: String? = null,
+    bashProfilePath: String? = null,
 ): String? {
     var updated = replaceSettingValues(content, GIT_PATH, "\"$gitPath\"")
 
+    if (pythonPath != null) {
+        updated = replaceSettingValues(updated, PYTHON_INTERPRETER_PATH, "\"$pythonPath\"")
+    }
+
+    // The bash profile is refreshed onto its own Nix-profile bash, distinct
+    // from the nix profile's login/bootstrap shell above. Callers that pass
+    // no bashProfilePath keep the historical behaviour (bash repointed to
+    // shellPath), which is the pre-Nix shape their documents describe.
     val movedProfile =
-        replaceSettingValues(updated, LEGACY_BASH_PROFILE_PATH, "\"$shellPath\"")
+        replaceSettingValues(updated, LEGACY_BASH_PROFILE_PATH, "\"${bashProfilePath ?: shellPath}\"")
     if (movedProfile != updated) {
         updated = replaceSettingValues(movedProfile, LEGACY_PROFILE_ARGS, "[]")
         updated = replaceSettingValues(updated, SHELL_INTEGRATION_OFF, "true")

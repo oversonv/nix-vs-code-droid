@@ -217,112 +217,19 @@ internal fun FirstRunSetup.deviceCertificatePems(): List<String>? {
 
 
 /**
- * Points git-core's entries at binaries the app is actually allowed to run.
+ * No-op: bundled git is gone.
  *
- * Two kinds live there. Builtin subcommands are the same binary as git, so
- * they become symlinks to libgit.so. The remote helpers -- git-remote-http,
- * -https, -ftp and -ftps, one identical binary under four names -- are a
- * different program, shipped as libgit-remote-curl.so, and they are the ones
- * git genuinely has to exec: everything over HTTPS goes through one.
- *
- * Both have to resolve into nativeLibraryDir for the same reason ripgrep
- * does. SELinux refuses execve on anything under filesDir for targetSdk >=
- * 29, so the extracted copy of a helper is a file that installs, chmods and
- * then fails at the moment it is needed -- measured on an API 36 device,
- * "cannot exec 'git-remote-https': Permission denied" and a clone that dies
- * with "remote helper 'https' aborted session". A symlink works because
- * execve resolves it and checks the target.
- *
- * Links are repaired, not merely created, and that is the second half of the
- * fix. Android hands the app a new nativeLibraryDir on every reinstall, so
- * absolute links written by an earlier install point at a path that is gone
- * -- measured on the same device, where all 146 of them did, and where
- * git-clone reported "not found" rather than "permission denied" as a
- * result. File.exists() follows a link and reports false for exactly that
- * case, which is why staleness is read with Os.lstat and the recorded target
- * compared, the way setupToolSymlinks already does it.
- *
- * Safe to call on every launch, and called there so a reinstall cannot leave
- * git pointing into an install that no longer exists.
+ * This used to relink usr/lib/git-core entries into nativeLibraryDir
+ * (builtin subcommands onto the git binary, remote helpers onto the
+ * curl helper) and write usr/etc/gitconfig. The APK ships no such
+ * binaries, and a Nix git-core is Nix-managed, so there is nothing to
+ * relink and no gitconfig to write (GIT_CONFIG_SYSTEM was dropped from
+ * the process environment for the same reason). Kept as a no-op so the
+ * FirstRunSetup/SplashActivity call sites and their reflection-pinned
+ * names keep compiling and running unchanged.
  */
 internal fun FirstRunSetup.setupGitCoreImpl() {
-    val config = File(context.filesDir, "usr/etc/gitconfig")
-    // A file of NULs counts as empty (see isLeftBlank): git refuses a config it cannot parse, so every git
-    // command failed. Whitespace does not: git reads it as a config with nothing in it, which may be chosen.
-    if (!config.exists() || runCatching { config.readText().all { it == '\u0000' } }.getOrDefault(false)) {
-        config.parentFile?.mkdirs()
-        writeAtomically(config, { Logger.w(tag, it) }) { out ->
-            out.write("[core]\n\tpager = cat\n".toByteArray())
-        }
-    }
-    val nativeLibDir = context.applicationInfo.nativeLibraryDir
-    val gitCorePath = File(context.filesDir, "usr/lib/git-core")
-    val manifestFile = File(gitCorePath, "gitcore-symlinks")
-
-    if (!manifestFile.exists()) {
-        Logger.d(tag, "No gitcore-symlinks manifest found, skipping git-core setup")
-        return
-    }
-
-    // git-core entry name -> the library in nativeLibraryDir it must resolve to
-    val links = mutableMapOf<String, String>()
-    manifestFile.readLines().filter { it.isNotBlank() }.forEach { links[it] = "libgit.so" }
-    for (protocol in listOf("http", "https", "ftp", "ftps")) {
-        links["git-remote-$protocol"] = "libgit-remote-curl.so"
-    }
-
-    var created = 0
-    var repaired = 0
-
-    for ((name, soName) in links) {
-        val target = "$nativeLibDir/$soName"
-        if (!File(target).exists()) continue
-        val link = File(gitCorePath, name)
-
-        val present = try { Os.lstat(link.absolutePath); true } catch (e: Exception) { false }
-        if (present) {
-            // readlink throws on a regular file, which is what the extracted
-            // copy of a remote helper is -- that too has to be replaced.
-            val current = try { Os.readlink(link.absolutePath) } catch (e: Exception) { null }
-            if (current == target) continue
-            if (!unlinkStale(link, "git-core link $name")) continue
-            repaired++
-        }
-
-        try {
-            Os.symlink(target, link.absolutePath)
-            if (!present) created++
-        } catch (e: Exception) {
-            Logger.d(tag, "Failed to link $name -> $soName: ${e.message}")
-        }
-    }
-
-    // The execute bit for the entries that are real extracted files: the
-    // shell helpers (git-submodule, git-mergetool, git-sh-setup) and the
-    // handful of standalone binaries git execs by name.
-    //
-    // Links are skipped, and not for tidiness. `File.isFile` follows one, so
-    // this chmod'ed the target inside nativeLibraryDir instead, which SELinux
-    // refuses the app: `avc: denied { setattr } ... tcontext=...
-    // apk_data_file` on every cold start, for a bit those files already
-    // carry. The result was discarded too, so nothing said the call had done
-    // nothing. What it does for the real files is load-bearing, which is why
-    // the loop stays rather than going.
-    //
-    // Asked through `Files.isSymbolicLink` rather than [isSymlink] for the
-    // reason `installedExtractionBytes` gives: both are an lstat on the final
-    // component, but `Os.lstat` throws in a JVM unit test and [isSymlink]
-    // catches that into "not a link", so the skip could be asserted and never
-    // measured.
-    gitCorePath.listFiles()?.forEach { file ->
-        if (file.isFile && !file.name.startsWith(".") && !Files.isSymbolicLink(file.toPath())) {
-            if (!file.setExecutable(true, true)) {
-                Logger.w(tag, "Could not set the execute bit on ${file.name}")
-            }
-        }
-    }
-
-    Logger.i(tag, "git-core: $created links created, $repaired repaired")
+    // Intentionally empty: see KDoc above.
 }
 
 
@@ -351,74 +258,29 @@ internal fun FirstRunSetup.unlinkStale(link: File, what: String): Boolean {
 
 
 /**
- * Creates or updates symlinks in usr/bin/ pointing to native binaries.
+ * No-op: bundled tools are gone.
  *
- * Android changes the nativeLibraryDir path on every reinstall (random hash),
- * so existing symlinks may point to a stale path. This method validates and
- * recreates them as needed, safe to call on every launch, not just first run.
+ * This used to symlink usr/bin/{bash,git,node,python3,python,rg,tmux,
+ * make,xargs,ssh,ssh-keygen,scp,sftp} into nativeLibraryDir. The APK
+ * ships no jniLibs binaries for them (their producer scripts do not
+ * exist in this repo), so the links were never created and spawns of
+ * e.g. usr/bin/node failed ENOENT. Tools now resolve from the Nix
+ * profiles (seeded farm, then ~/.nix-profile) via
+ * Environment.getProfileBin/getProfileToolPath. Kept as a no-op so the
+ * FirstRunSetup/SplashActivity call sites keep working unchanged.
  */
 internal fun FirstRunSetup.setupToolSymlinksImpl() {
-    val nativeLibDir = context.applicationInfo.nativeLibraryDir
-    val binDir = File(context.filesDir, "usr/bin")
-    binDir.mkdirs()
-
-    val tools = mapOf(
-        "bash" to "libbash.so",
-        "git" to "libgit.so",
-        "node" to "libnode.so",
-        "python3" to "libpython.so",
-        "python" to "libpython.so",
-        "rg" to "libripgrep.so",
-        "tmux" to "libtmux.so",
-        "make" to "libmake.so",
-        "xargs" to "libxargs.so",
-        "ssh" to "libssh.so",
-        "ssh-keygen" to "libssh-keygen.so",
-        "scp" to "libscp.so",
-        "sftp" to "libsftp.so",
-    )
-
-    var created = 0
-    var updated = 0
-    for ((name, soName) in tools) {
-        var linkUpdated = false
-        val link = File(binDir, name)
-        val target = "$nativeLibDir/$soName"
-        if (!File(target).exists()) continue
-
-        // Check if a symlink already exists (lstat doesn't follow symlinks,
-        // unlike File.exists() which returns false for dangling symlinks)
-        val linkExists = try { Os.lstat(link.absolutePath); true } catch (e: Exception) { false }
-
-        if (linkExists) {
-            try {
-                val currentTarget = Os.readlink(link.absolutePath)
-                if (currentTarget == target) continue
-            } catch (_: Exception) { }
-            // Stale or broken symlink, remove it
-            if (!unlinkStale(link, "tool symlink $name")) continue
-            updated++
-            linkUpdated = true
-        }
-
-        try {
-            Os.symlink(target, link.absolutePath)
-            if (!linkUpdated) created++
-        } catch (e: Exception) {
-            Logger.d(tag, "Failed to create symlink $name -> $soName: ${e.message}")
-        }
-    }
-    Logger.i(tag, "Tool symlinks: $created created, $updated updated in usr/bin/")
+    // Intentionally empty: see KDoc above.
 }
 
 
 /**
  * Creates a symlink so VS Code's ripgrep finds rg at its expected path.
  *
- * The binary lives in nativeLibraryDir as libripgrep.so, because SELinux will
- * not exec anything under filesDir. VS Code looks for it inside the server
- * tree instead, so the two are joined by a symlink -- execve resolves it and
- * checks the target, which is where execution is allowed.
+ * The binary is the Nix profile ripgrep (seeded farm or ~/.nix-profile,
+ * via Environment.getProfileToolPath): the bundled nativeLibraryDir
+ * ripgrep is gone. VS Code looks for rg inside the server tree instead,
+ * so the two are joined by a symlink.
  *
  * The path it looks in moved in VS Code 1.133: @vscode/ripgrep with a single
  * bin/rg became @vscode/ripgrep-universal with one directory per platform.
@@ -426,11 +288,17 @@ internal fun FirstRunSetup.setupToolSymlinksImpl() {
  * costs a directory and a symlink.
  *
  * Safe to call on every launch (recreates if stale, skips if current).
+ * Presence is probed with lstat rather than exists(): a seeded-farm entry
+ * is a symlink into the store that may not resolve on the host, and that
+ * must not stop the server-tree link from being written.
  */
 internal fun FirstRunSetup.setupRipgrepVscodeSymlinkImpl() {
-    val nativeLibDir = context.applicationInfo.nativeLibraryDir
-    val rgBinary = File("$nativeLibDir/libripgrep.so")
-    if (!rgBinary.exists()) return
+    val rgBinary = File(Environment.getProfileToolPath(context, "rg"))
+    try {
+        Os.lstat(rgBinary.absolutePath)
+    } catch (e: Exception) {
+        return
+    }
 
     val target = rgBinary.absolutePath
     val serverDir = File(context.filesDir, "server/vscode-reh/node_modules")

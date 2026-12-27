@@ -529,8 +529,8 @@ class MovedDefaultsOneShotTest {
             "an update after an interrupted old first run kept the old machine default editor.wordWrap",
         )
         assertTrue(
-            text.contains("$nativeLibDir/libgit.so"),
-            "managed native library path was not refreshed",
+            text.contains(""""git.path": "${Environment.getGitPath(context)}""""),
+            "managed bundled git path was not refreshed onto the Nix profile git",
         )
         assertTrue(
             stored["moved_defaults_pruned"] as? Boolean ?: false,

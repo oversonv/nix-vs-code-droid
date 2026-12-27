@@ -1035,34 +1035,43 @@ printf "\n${BOLD}Phase 3: Tool Symlinks${RESET}\n"
 DATA_DIR=$($ADB shell run-as "$PKG" pwd 2>/dev/null | tr -d '\r\n')
 vlog "dataDir=$DATA_DIR"
 
-# Discover nativeLibraryDir by reading a symlink target
+# Discover nativeLibraryDir by reading a symlink target. The bundled
+# usr/bin/<tool> -> lib*.so symlinks are no longer created (the APK ships no
+# jniLibs tool binaries), so this now only finds a leftover bundled node link
+# if one is still on an upgraded install; empty on a clean Nix install. It is
+# kept because later phases still put it on PATH/LD_LIBRARY_PATH for the
+# libraries that do remain in nativeLibraryDir (e.g. the Claude launcher).
 NODE_LINK=$($ADB shell run-as "$PKG" ls -la files/usr/bin/node 2>/dev/null)
 NATIVE_LIB_DIR=$(echo "$NODE_LINK" | grep -o '/data/app/[^ ]*lib/arm64' | head -1)
 vlog "nativeLibraryDir=$NATIVE_LIB_DIR"
 
-check_symlink() {
+# Tool resolution is Nix-profile based now: the seeded farm
+# (files/usr/seeded-profile/bin/<tool>) first, then the user's profile
+# (files/home/.nix-profile/bin/<tool>). Assert that resolution instead of the
+# removed bundled-symlink targets (bash->libbash.so, node->libnode.so,
+# git->libgit.so, python3->libpython.so, rg/ssh/... likewise). The
+# rg/ssh/ssh-keygen/scp/sftp/xargs bundled checks are removed with the
+# symlinks they asserted; those tools, if present, come from the profile and
+# are exercised by their version checks below rather than by a link target.
+check_nix_tool() {
     local name="$1"
-    local target_name="$2"
-    local link_out
-    link_out=$($ADB shell run-as "$PKG" ls -la "files/usr/bin/$name" 2>/dev/null)
-    if echo "$link_out" | grep -q "$target_name"; then
-        pass "symlink_$name"
+    local rel=""
+    if $ADB shell run-as "$PKG" ls files/usr/seeded-profile/bin/"$name" >/dev/null 2>&1; then
+        rel="files/usr/seeded-profile/bin/$name"
+    elif $ADB shell run-as "$PKG" ls files/home/.nix-profile/bin/"$name" >/dev/null 2>&1; then
+        rel="files/home/.nix-profile/bin/$name"
+    fi
+    if [ -n "$rel" ]; then
+        pass "nix_tool_$name ($rel)"
     else
-        fail "symlink_$name" "Symlink missing or wrong target"
-        vlog "$link_out"
+        fail "nix_tool_$name" "no Nix-profile $name (seeded farm or .nix-profile bin)"
     fi
 }
 
-check_symlink "bash"    "libbash.so"
-check_symlink "node"    "libnode.so"
-check_symlink "git"     "libgit.so"
-check_symlink "python3" "libpython.so"
-check_symlink "rg"      "libripgrep.so"
-check_symlink "ssh"     "libssh.so"
-check_symlink "ssh-keygen" "libssh-keygen.so"
-check_symlink "scp"     "libscp.so"
-check_symlink "sftp"    "libsftp.so"
-check_symlink "xargs"   "libxargs.so"
+check_nix_tool "bash"
+check_nix_tool "node"
+check_nix_tool "git"
+check_nix_tool "python3"
 
 # The bundle git reads. A certificate count checks availability, not whether
 # every platform trust decision was preserved. Raw system files include roots

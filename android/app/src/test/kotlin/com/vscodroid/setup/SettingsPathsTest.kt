@@ -9,10 +9,11 @@ import org.junit.jupiter.api.Test
 /**
  * Tests for [refreshManagedPaths]: the settings.json values this app manages.
  *
- * Two jobs are covered. `git.path` embeds nativeLibraryDir and goes stale on every
- * APK reinstall, so it is re-pointed. The terminal profile is migrated off
- * nativeLibraryDir entirely, onto the `usr/bin/bash` symlink, and carries the rest
- * of the shell-integration fix with it.
+ * Two jobs are covered. App-written bundled locations (`nativeLibraryDir`
+ * `lib*.so` values and the old `files/usr/bin/{bash,login,python3,git}`
+ * symlinks) are re-pointed onto their Nix-profile equivalents, the terminal
+ * profiles included, and the bash profile's move carries the rest of the
+ * shell-integration fix with it. User-chosen paths are never matched.
  *
  * Regression coverage for issue #3: a greedy regex used to rewrite these paths
  * swallowed the binary filename, leaving the terminal profile pointing at a
@@ -25,9 +26,14 @@ import org.junit.jupiter.api.Test
  */
 class SettingsPathsTest {
 
-    /** Where the profile now points: a symlink setupToolSymlinks() keeps current. */
-    private val shell = "/data/user/0/com.vscodroid/files/usr/bin/bash"
-    private val git = "/data/app/~~new==/com.vscodroid-new==/lib/arm64/libgit.so"
+    /** Where the nix profile points: the bootstrap `login` script. */
+    private val shell = "/data/user/0/com.vscodroid/files/usr/bin/login"
+
+    /** Where the bash profile points: the seeded farm bash — never `login`. */
+    private val bashProfile = "/data/user/0/com.vscodroid/files/usr/seeded-profile/bin/bash"
+
+    private val git = "/data/user/0/com.vscodroid/files/usr/seeded-profile/bin/git"
+    private val python = "/data/user/0/com.vscodroid/files/usr/seeded-profile/bin/python3"
 
     private val oldDir = "/data/app/~~old==/com.vscodroid-old==/lib/arm64"
 
@@ -42,6 +48,7 @@ class SettingsPathsTest {
         preamble: String = "",
         claudeWrapper: String? = wrapper,
         verifySignature: Boolean = true,
+        pythonInterpreter: String? = python,
         pythonLocator: String? = "js",
         envExtension: String? = "false",
         secondarySideBar: String? = "hidden",
@@ -56,7 +63,7 @@ class SettingsPathsTest {
                     "icon": "terminal-bash"
                 }
             },
-            "git.path": "$gitPath",
+            "git.path": "$gitPath",${pythonInterpreter?.let { "\n            \"python.defaultInterpreterPath\": \"$it\"," } ?: ""}
             "terminal.integrated.shellIntegration.enabled": $shellIntegration,
             "workbench.colorTheme": "Monokai"
         }
@@ -68,21 +75,21 @@ class SettingsPathsTest {
         @Test
         fun `restores a profile path truncated to a directory`() {
             // Exactly what shipped in v1.0.0: the binary filename stripped off.
-            val result = refreshManagedPaths(settings(oldDir, oldDir), shell, git, wrapper)
+            val result = refreshManagedPaths(settings(oldDir, oldDir), shell, git, wrapper, python, bashProfile)
 
             requireNotNull(result) { "corrupted settings must be rewritten" }
-            assertTrue(result.contains(""""path": "$shell""""), "bash path not restored:\n$result")
+            assertTrue(result.contains(""""path": "$bashProfile""""), "bash path not restored:\n$result")
             assertTrue(result.contains(""""git.path": "$git""""), "git path not restored:\n$result")
         }
 
         @Test
         fun `refreshes paths left stale by a reinstall`() {
             val result = refreshManagedPaths(
-                settings("$oldDir/libbash.so", "$oldDir/libgit.so"), shell, git, wrapper,
+                settings("$oldDir/libbash.so", "$oldDir/libgit.so"), shell, git, wrapper, python, bashProfile,
             )
 
             requireNotNull(result)
-            assertTrue(result.contains(""""path": "$shell""""))
+            assertTrue(result.contains(""""path": "$bashProfile""""))
             assertTrue(result.contains(""""git.path": "$git""""))
         }
 
@@ -91,15 +98,15 @@ class SettingsPathsTest {
             // The two values must be tracked independently: an implementation that
             // decided "changed" from git.path alone would leave the terminal broken,
             // which is the reported bug.
-            val result = refreshManagedPaths(settings(oldDir, git), shell, git, wrapper)
+            val result = refreshManagedPaths(settings(oldDir, git), shell, git, wrapper, python, bashProfile)
 
             requireNotNull(result) { "a stale bash path alone must trigger a rewrite" }
-            assertTrue(result.contains(""""path": "$shell""""))
+            assertTrue(result.contains(""""path": "$bashProfile""""))
         }
 
         @Test
         fun `rewrites git path even when the terminal profile is already current`() {
-            val result = refreshManagedPaths(settings(shell, oldDir), shell, git, wrapper)
+            val result = refreshManagedPaths(settings(bashProfile, oldDir), shell, git, wrapper, python, bashProfile)
 
             requireNotNull(result) { "a stale git path alone must trigger a rewrite" }
             assertTrue(result.contains(""""git.path": "$git""""))
@@ -113,7 +120,7 @@ class SettingsPathsTest {
         fun `clears the -i arg that blocked shell integration`() {
             // VS Code injects its bash integration only when the profile's args are
             // empty or a known login form. "-i" is neither, so it silently skipped.
-            val result = refreshManagedPaths(settings(oldDir, oldDir), shell, git, wrapper)
+            val result = refreshManagedPaths(settings(oldDir, oldDir), shell, git, wrapper, python, bashProfile)
 
             requireNotNull(result)
             assertTrue(result.contains(""""args": []"""), "args not cleared:\n$result")
@@ -121,7 +128,7 @@ class SettingsPathsTest {
 
         @Test
         fun `turns shell integration on as part of the same move`() {
-            val result = refreshManagedPaths(settings(oldDir, oldDir), shell, git, wrapper)
+            val result = refreshManagedPaths(settings(oldDir, oldDir), shell, git, wrapper, python, bashProfile)
 
             requireNotNull(result)
             assertTrue(
@@ -135,9 +142,9 @@ class SettingsPathsTest {
             // The migration is one-shot by construction: it only fires on the launch
             // that moves the path off /data/app/. Afterwards the user owns the
             // setting, and turning it back off must stick.
-            val alreadyMoved = settings(shell, git, args = "[]", shellIntegration = "false")
+            val alreadyMoved = settings(bashProfile, git, args = "[]", shellIntegration = "false")
 
-            assertNull(refreshManagedPaths(alreadyMoved, shell, git, wrapper))
+            assertNull(refreshManagedPaths(alreadyMoved, shell, git, wrapper, python, bashProfile))
         }
 
         @Test
@@ -145,7 +152,7 @@ class SettingsPathsTest {
             // A reinstall refreshes git.path on its own; that is not a migration and
             // must not reach over into a setting the user may have turned off.
             val result = refreshManagedPaths(
-                settings(shell, oldDir, args = "[]", shellIntegration = "false"), shell, git, wrapper,
+                settings(bashProfile, oldDir, args = "[]", shellIntegration = "false"), shell, git, wrapper, python, bashProfile,
             )
 
             requireNotNull(result) { "the git path still needed refreshing" }
@@ -215,7 +222,7 @@ class SettingsPathsTest {
             // makes the two assertions below run at all. Guarded by `if (result
             // != null)` they were skipped in the only state the code is in when
             // it is right, and the case reduced to whether the call throws.
-            val result = refreshManagedPaths(before, shell, git, wrapper) ?: before
+            val result = refreshManagedPaths(before, shell, git, wrapper, python, bashProfile) ?: before
 
             assertTrue(
                 result.contains(""""path": "$zsh""""),
@@ -227,7 +234,7 @@ class SettingsPathsTest {
             // escapes, so it searched for a backslash followed by an `n` and the
             // assertion could not fail whatever the rewrite had done.
             assertTrue(
-                !Regex(""""zsh"\s*:\s*\{[^}]*"path"\s*:\s*"${Regex.escape(shell)}"""")
+                !Regex(""""zsh"\s*:\s*\{[^}]*"path"\s*:\s*"${Regex.escape(bashProfile)}"""")
                     .containsMatchIn(result),
                 "bash's binary was written into the zsh profile:\n$result",
             )
@@ -260,7 +267,7 @@ class SettingsPathsTest {
         @Test
         fun `never clears a sibling profile's args as if they were bash's`() {
             val result = requireNotNull(
-                refreshManagedPaths(bashWithoutArgs("$oldDir/libzsh.so"), shell, git, wrapper)
+                refreshManagedPaths(bashWithoutArgs("$oldDir/libzsh.so"), shell, git, wrapper, python, bashProfile)
             ) { "the stale bash path still needed repairing" }
 
             assertTrue(
@@ -277,18 +284,18 @@ class SettingsPathsTest {
         fun `returns null when both paths are already correct`() {
             // Guards against rewriting the file on every launch, which is how the old
             // regex corrupted a healthy install on its second run.
-            assertNull(refreshManagedPaths(settings(shell, git, args = "[]"), shell, git, wrapper))
+            assertNull(refreshManagedPaths(settings(bashProfile, git, args = "[]"), shell, git, wrapper, python, bashProfile))
         }
 
         @Test
         fun `preserves comments and the rest of the document verbatim`() {
             val notes = "    // my own notes\n    /* and a block */\n"
 
-            val result = refreshManagedPaths(settings(oldDir, oldDir, preamble = notes), shell, git, wrapper)
+            val result = refreshManagedPaths(settings(oldDir, oldDir, preamble = notes), shell, git, wrapper, python, bashProfile)
 
             // The whole document, byte for byte, with only the managed values moved on.
             assertEquals(
-                settings(shell, git, args = "[]", shellIntegration = "true", preamble = notes),
+                settings(bashProfile, git, args = "[]", shellIntegration = "true", preamble = notes),
                 result,
             )
         }
@@ -300,7 +307,7 @@ class SettingsPathsTest {
             // The args migration matches only the exact shape this app wrote, so a
             // hand-edited one is left alone rather than reformatted.
             val result = refreshManagedPaths(
-                settings(oldDir, oldDir, args = """["-i",]"""), shell, git, wrapper,
+                settings(oldDir, oldDir, args = """["-i",]"""), shell, git, wrapper, python, bashProfile,
             )
 
             requireNotNull(result)
@@ -311,7 +318,7 @@ class SettingsPathsTest {
         fun `does not touch a git path the user chose themselves`() {
             val custom = "/system/bin/git"
 
-            val result = refreshManagedPaths(settings(oldDir, custom), shell, git, wrapper)
+            val result = refreshManagedPaths(settings(oldDir, custom), shell, git, wrapper, python, bashProfile)
 
             requireNotNull(result) { "the bash path still needed repairing" }
             assertTrue(result.contains(""""git.path": "$custom""""), "user git.path overwritten")
@@ -326,7 +333,7 @@ class SettingsPathsTest {
                 """"workbench.sash.size": 20, """ +
                 """"editor.fontSize": 14 }"""
 
-            assertNull(refreshManagedPaths(noGit, shell, git, wrapper))
+            assertNull(refreshManagedPaths(noGit, shell, git, wrapper, python, bashProfile))
         }
 
         @Test
@@ -346,7 +353,7 @@ class SettingsPathsTest {
                 }
             """.trimIndent()
 
-            assertNull(refreshManagedPaths(restructured, shell, git, wrapper))
+            assertNull(refreshManagedPaths(restructured, shell, git, wrapper, python, bashProfile))
         }
     }
 
@@ -599,7 +606,7 @@ class SettingsPathsTest {
         @Test
         fun `adds the wrapper when it is absent`() {
             val result = refreshManagedPaths(
-                settings(shell, git, args = "[]", claudeWrapper = null), shell, git, wrapper,
+                settings(bashProfile, git, args = "[]", claudeWrapper = null), shell, git, wrapper, python, bashProfile,
             )
 
             requireNotNull(result) { "a missing wrapper must be added" }
@@ -611,8 +618,8 @@ class SettingsPathsTest {
 
         @Test
         fun `leaves everything else byte for byte`() {
-            val before = settings(shell, git, args = "[]", claudeWrapper = null)
-            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper))
+            val before = settings(bashProfile, git, args = "[]", claudeWrapper = null)
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile))
 
             val inserted = """    "claudeCode.claudeProcessWrapper": "$wrapper",""" + "\n"
             assertEquals(before, result.replace(inserted, ""), "more than one line changed")
@@ -621,8 +628,8 @@ class SettingsPathsTest {
         @Test
         fun `keeps comments and blank lines above the first property`() {
             val notes = "    // hand written\n\n"
-            val before = settings(shell, git, args = "[]", claudeWrapper = null, preamble = notes)
-            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper))
+            val before = settings(bashProfile, git, args = "[]", claudeWrapper = null, preamble = notes)
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile))
 
             assertTrue(result.contains("// hand written"), "comment lost:\n$result")
         }
@@ -632,8 +639,8 @@ class SettingsPathsTest {
             // The sibling paths document this rule and honour it; this one did
             // not, and rewrote whatever it found at every launch.
             val chosen = "/data/user/0/com.vscodroid/files/home/my-claude-wrapper.sh"
-            val before = settings(shell, git, args = "[]", claudeWrapper = chosen)
-            val result = refreshManagedPaths(before, shell, git, wrapper)
+            val before = settings(bashProfile, git, args = "[]", claudeWrapper = chosen)
+            val result = refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)
 
             if (result != null) {
                 assertTrue(result.contains(chosen), "the user's wrapper was overwritten:\n$result")
@@ -646,8 +653,8 @@ class SettingsPathsTest {
             // The trap in anchoring: once a user value stops matching, treating
             // "did not match" as "not present" writes the key twice.
             val chosen = "/data/user/0/com.vscodroid/files/home/my-claude-wrapper.sh"
-            val before = settings(shell, git, args = "[]", claudeWrapper = chosen)
-            val result = refreshManagedPaths(before, shell, git, wrapper) ?: before
+            val before = settings(bashProfile, git, args = "[]", claudeWrapper = chosen)
+            val result = refreshManagedPaths(before, shell, git, wrapper, python, bashProfile) ?: before
 
             val occurrences = Regex(""""claudeCode\.claudeProcessWrapper"""").findAll(result).count()
             assertEquals(1, occurrences, "the key appears $occurrences times:\n$result")
@@ -666,9 +673,9 @@ class SettingsPathsTest {
             // here is what installs before the launcher have. nativeLibraryDir
             // moves on every reinstall, which is the entire reason the value is
             // rewritten.
-            val stale = settings(shell, git, args = "[]",
+            val stale = settings(bashProfile, git, args = "[]",
                 claudeWrapper = "$oldDir/libldmusl.so")
-            val result = requireNotNull(refreshManagedPaths(stale, shell, git, wrapper)) {
+            val result = requireNotNull(refreshManagedPaths(stale, shell, git, wrapper, python, bashProfile)) {
                 "a wrapper under the old nativeLibraryDir must be re-pointed"
             }
 
@@ -678,9 +685,9 @@ class SettingsPathsTest {
 
         @Test
         fun `re-points a wrapper the user has stale`() {
-            val stale = settings(shell, git, args = "[]",
+            val stale = settings(bashProfile, git, args = "[]",
                 claudeWrapper = "/data/user/0/com.vscodroid/files/usr/bin/node-old")
-            val result = requireNotNull(refreshManagedPaths(stale, shell, git, wrapper))
+            val result = requireNotNull(refreshManagedPaths(stale, shell, git, wrapper, python, bashProfile))
 
             assertTrue(result.contains(""""claudeCode.claudeProcessWrapper": "$wrapper""""))
             assertTrue(!result.contains("node-old"), "stale value survived:\n$result")
@@ -691,8 +698,8 @@ class SettingsPathsTest {
             // Code - OSS has no vsda, so verification cannot run and refuses the
             // install when it cannot. Without this, every marketplace install stops
             // at a security prompt the user can only click past.
-            val before = settings(shell, git, args = "[]", verifySignature = false)
-            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper)) {
+            val before = settings(bashProfile, git, args = "[]", verifySignature = false)
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)) {
                 "a missing extensions.verifySignature must be added"
             }
 
@@ -705,19 +712,19 @@ class SettingsPathsTest {
         @Test
         fun `leaves signature verification alone once the user has an opinion`() {
             // Either value counts as an opinion: someone who turned it back on meant to.
-            val on = settings(shell, git, args = "[]")
+            val on = settings(bashProfile, git, args = "[]")
                 .replace(""""extensions.verifySignature": false""", """"extensions.verifySignature": true""")
 
-            assertNull(refreshManagedPaths(on, shell, git, wrapper),
+            assertNull(refreshManagedPaths(on, shell, git, wrapper, python, bashProfile),
                 "a deliberate re-enable was overwritten")
         }
 
         @Test
         fun `is idempotent`() {
-            val once = settings(shell, git, args = "[]", claudeWrapper = null)
-                .let { requireNotNull(refreshManagedPaths(it, shell, git, wrapper)) }
+            val once = settings(bashProfile, git, args = "[]", claudeWrapper = null)
+                .let { requireNotNull(refreshManagedPaths(it, shell, git, wrapper, python, bashProfile)) }
 
-            assertNull(refreshManagedPaths(once, shell, git, wrapper),
+            assertNull(refreshManagedPaths(once, shell, git, wrapper, python, bashProfile),
                 "a second pass rewrote a settled document")
         }
     }
@@ -744,8 +751,8 @@ class SettingsPathsTest {
             // Every install made before this shipped, which is the population
             // the notification was reported from. createDefaultSettings() only
             // writes a settings.json that is absent, so nothing else reaches them.
-            val before = settings(shell, git, args = "[]", pythonLocator = null)
-            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper)) {
+            val before = settings(bashProfile, git, args = "[]", pythonLocator = null)
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)) {
                 "a missing python.locator must be added"
             }
 
@@ -759,8 +766,8 @@ class SettingsPathsTest {
         fun `moves the locator back off native`() {
             // The reported state, whatever put it there. Insert-when-absent
             // would leave this device exactly as it is.
-            val before = settings(shell, git, args = "[]", pythonLocator = "native")
-            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper)) {
+            val before = settings(bashProfile, git, args = "[]", pythonLocator = "native")
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)) {
                 "a native locator must be moved back to js"
             }
 
@@ -780,8 +787,8 @@ class SettingsPathsTest {
 
         @Test
         fun `pins the environments extension away for installs that predate the key`() {
-            val before = settings(shell, git, args = "[]", envExtension = null)
-            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper)) {
+            val before = settings(bashProfile, git, args = "[]", envExtension = null)
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)) {
                 "a missing python.useEnvironmentsExtension must be added"
             }
 
@@ -796,8 +803,8 @@ class SettingsPathsTest {
             // The extension tests this key BEFORE the locator, so a true value
             // hands discovery to ms-python.vscode-python-envs and never reaches
             // the locator pin. Its own Open VSX build looks for the same binary.
-            val before = settings(shell, git, args = "[]", envExtension = "true")
-            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper)) {
+            val before = settings(bashProfile, git, args = "[]", envExtension = "true")
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)) {
                 "delegation to an extension without pet must be turned off"
             }
 
@@ -812,9 +819,9 @@ class SettingsPathsTest {
             // The trap anchoring always brings: a shape the pattern does not
             // match is not the same as a key that is absent. Writing the key
             // twice would leave the last one winning at random.
-            val before = settings(shell, git, args = "[]")
+            val before = settings(bashProfile, git, args = "[]")
                 .replace(""""python.locator": "js"""", """"python.locator": null""")
-            val result = refreshManagedPaths(before, shell, git, wrapper) ?: before
+            val result = refreshManagedPaths(before, shell, git, wrapper, python, bashProfile) ?: before
 
             val occurrences = Regex(""""python\.locator"""").findAll(result).count()
             assertEquals(1, occurrences, "the key appears $occurrences times:\n$result")
@@ -823,9 +830,143 @@ class SettingsPathsTest {
         @Test
         fun `leaves a document that already carries both pins alone`() {
             assertNull(
-                refreshManagedPaths(settings(shell, git, args = "[]"), shell, git, wrapper),
+                refreshManagedPaths(settings(bashProfile, git, args = "[]"), shell, git, wrapper, python, bashProfile),
                 "a settled document was rewritten on every launch",
             )
+        }
+    }
+
+    /**
+     * App-written *bundled* locations from before the Nix repointing.
+     *
+     * The bundled `files/usr/bin/{bash,login,python3,git}` symlinks are no
+     * longer created and the APK ships no jniLibs tool binaries, so a value
+     * this app wrote at one of those locations — or at a `nativeLibraryDir`
+     * `lib*.so` — must be re-pointed onto the Nix profile on upgrade. A path
+     * the user chose must never match.
+     */
+    @Nested
+    inner class NixBundledMigration {
+
+        private val bundled = "/data/user/0/com.vscodroid/files/usr/bin"
+
+        private fun bundledDoc(
+            nixPath: String,
+            bashPath: String,
+            gitPath: String,
+            pythonPath: String,
+        ) = """
+            {
+                "claudeCode.claudeProcessWrapper": "$wrapper",
+                "extensions.verifySignature": false,
+                "python.locator": "js",
+                "python.useEnvironmentsExtension": false,
+                "terminal.integrated.profiles.linux": {
+                    "nix": {
+                        "path": "$nixPath",
+                        "args": []
+                    },
+                    "bash": {
+                        "path": "$bashPath",
+                        "args": []
+                    }
+                },
+                "git.path": "$gitPath",
+                "python.defaultInterpreterPath": "$pythonPath",
+                "terminal.integrated.shellIntegration.enabled": true
+            }
+        """.trimIndent()
+
+        @Test
+        fun `repoints bundled usr-bin values onto the Nix profile`() {
+            val before = bundledDoc(
+                nixPath = "$oldDir/libbash.so",
+                bashPath = "$bundled/bash",
+                gitPath = "$bundled/git",
+                pythonPath = "$bundled/python3",
+            )
+
+            val result = requireNotNull(
+                refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)
+            ) { "bundled locations must be repointed on upgrade" }
+
+            assertTrue(
+                Regex(""""nix"\s*:\s*\{[^}]*"path"\s*:\s*"${Regex.escape(shell)}"""")
+                    .containsMatchIn(result),
+                "nix profile not repointed to login:\n$result",
+            )
+            assertTrue(result.contains(""""path": "$bashProfile""""), result)
+            assertTrue(result.contains(""""git.path": "$git""""), result)
+            assertTrue(result.contains(""""python.defaultInterpreterPath": "$python""""), result)
+            assertTrue(!result.contains("$bundled/bash"), result)
+            assertTrue(!result.contains("$bundled/git"), result)
+            assertTrue(!result.contains("$bundled/python3"), result)
+        }
+
+        @Test
+        fun `repoints a native-library python value onto the profile python`() {
+            val before = bundledDoc(
+                nixPath = shell,
+                bashPath = bashProfile,
+                gitPath = git,
+                pythonPath = "$oldDir/libpython.so",
+            )
+
+            val result = requireNotNull(
+                refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)
+            )
+
+            assertTrue(result.contains(""""python.defaultInterpreterPath": "$python""""), result)
+        }
+
+        @Test
+        fun `repoints a bundled login aliased into the bash profile onto farm bash`() {
+            // The bash profile must not alias the nix profile's login: a
+            // document an earlier build wrote that way moves to bashProfile.
+            val before = bundledDoc(
+                nixPath = shell,
+                bashPath = "$bundled/login",
+                gitPath = git,
+                pythonPath = python,
+            )
+
+            val result = requireNotNull(
+                refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)
+            )
+
+            assertTrue(result.contains(""""path": "$bashProfile""""), result)
+            assertTrue(
+                !Regex(""""bash"\s*:\s*\{[^}]*"path"\s*:\s*"${Regex.escape(shell)}"""")
+                    .containsMatchIn(result),
+                "bash profile still aliases login:\n$result",
+            )
+        }
+
+        @Test
+        fun `leaves user-chosen paths at all four keys alone`() {
+            val before = bundledDoc(
+                nixPath = "/custom/login",
+                bashPath = "/custom/bash",
+                gitPath = "/system/bin/git",
+                pythonPath = "/opt/python/bin/python3",
+            )
+
+            assertNull(
+                refreshManagedPaths(before, shell, git, wrapper, python, bashProfile),
+                "a user-chosen path was rewritten:\n$before",
+            )
+        }
+
+        @Test
+        fun `a settled Nix document costs no write`() {
+            val before = bundledDoc(
+                nixPath = shell,
+                bashPath = bashProfile,
+                gitPath = git,
+                pythonPath = python,
+            )
+
+            assertNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile))
         }
     }
 
@@ -859,7 +1000,7 @@ class SettingsPathsTest {
             val comment = "// theme overrides {see docs}"
 
             val result = requireNotNull(
-                refreshManagedPaths(documentUnder(comment), shell, git, wrapper),
+                refreshManagedPaths(documentUnder(comment), shell, git, wrapper, python, bashProfile),
             )
 
             assertTrue(
@@ -876,7 +1017,7 @@ class SettingsPathsTest {
             val comment = "// theme overrides"
 
             val result = requireNotNull(
-                refreshManagedPaths(documentUnder(comment), shell, git, wrapper),
+                refreshManagedPaths(documentUnder(comment), shell, git, wrapper, python, bashProfile),
             )
 
             assertTrue(result.startsWith("$comment\n{"), "the comment moved:\n$result")
@@ -895,7 +1036,7 @@ class SettingsPathsTest {
             // Declining costs one default. Guessing costs the file, because the
             // write that follows is atomic and the original is gone by then.
             assertNull(
-                refreshManagedPaths("// nothing here but a { in a comment\n", shell, git, wrapper),
+                refreshManagedPaths("// nothing here but a { in a comment\n", shell, git, wrapper, python, bashProfile),
                 "a document with no root object was edited anyway",
             )
         }

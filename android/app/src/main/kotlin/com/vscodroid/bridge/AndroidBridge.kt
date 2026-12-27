@@ -21,6 +21,7 @@ import com.vscodroid.setup.ToolchainRegistry
 import com.vscodroid.storage.AllFilesAccess
 import com.vscodroid.storage.SafStorageManager
 import com.vscodroid.util.CrashReporter
+import com.vscodroid.util.Environment
 import com.vscodroid.util.Logger
 import com.vscodroid.util.StorageManager
 import com.vscodroid.util.redactSecrets
@@ -1566,8 +1567,10 @@ class AndroidBridge(
      * Returned `publicKey` omits any trailing comment (consistent with [getSshPublicKey] and
      * [listSshKeys]) while leaving `~/.ssh/id_ed25519.pub` on disk unchanged.
      *
-     * Uses the bundled ssh-keygen binary (libssh-keygen.so) via ProcessBuilder.
-     * Empty passphrase for mobile UX: keys are protected by app sandbox.
+     * Uses the Nix profile ssh-keygen (via bin/login/proot when a Nix
+     * bootstrap is installed; profile symlinks point into /nix/store and
+     * cannot be execve'd directly from the host). Empty passphrase for
+     * mobile UX: keys are protected by app sandbox.
      */
     @JavascriptInterface
     fun generateSshKey(authToken: String, comment: String): String {
@@ -1619,12 +1622,14 @@ class AndroidBridge(
             stage = temporary
             val stagedKey = File(temporary, "id_ed25519")
             val stagedPublic = File(temporary, "id_ed25519.pub")
+            val sshKeygen = Environment.getProfileToolPath(context, "ssh-keygen")
             val process = ProcessBuilder(
-                "$nativeLibDir/libssh-keygen.so",
-                "-t", "ed25519",
-                "-f", stagedKey.absolutePath,
-                "-N", "",
-                "-C", keyComment
+                Environment.getHostToolCommand(context, sshKeygen) + listOf(
+                    "-t", "ed25519",
+                    "-f", stagedKey.absolutePath,
+                    "-N", "",
+                    "-C", keyComment
+                )
             ).apply {
                 environment()["HOME"] = homeDir
                 environment()["LD_LIBRARY_PATH"] = "$nativeLibDir:${context.filesDir}/usr/lib"

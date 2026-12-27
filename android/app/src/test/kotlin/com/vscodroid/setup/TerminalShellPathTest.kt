@@ -39,6 +39,14 @@ import java.io.File
  * nowhere. Swapping one for the other is the obvious tidy-up, and nothing in the
  * suite moved when it was tried.
  *
+ * Nix-first resolution, in order: a Nix bootstrap's `usr/bin/login` wins;
+ * else the seeded farm's `bin/bash`; else `/system/bin/sh`. The bundled
+ * `usr/bin/bash` symlink and the `libbash.so` it pointed at are gone — the
+ * APK ships no jniLibs tool binaries — so neither is seeded here any more.
+ * The `bash` terminal profile is distinct from the `nix` profile and must
+ * never alias `login`; `python.defaultInterpreterPath` names the profile
+ * Python (seeded farm `bin/python3`, else `home/.nix-profile/bin/python3`).
+ *
  * These assert the basename rather than the whole path, because the basename is
  * the part that carries the behaviour. A test spelling out the full string would
  * repeat the mistake it exists to catch: it would pass just as happily against a
@@ -86,16 +94,26 @@ class TerminalShellPathTest {
     @AfterEach
     fun tearDown() = unmockkAll()
 
-    private fun bundleBash() = File(nativeLibDir, "libbash.so").apply { writeText("") }
+    /** Seeds the farm bash the Nix-first fallback names. */
+    private fun seedBash() =
+        File(tempDir, "usr/seeded-profile/bin/bash").apply {
+            parentFile.mkdirs()
+            writeText("")
+        }
+
+    private fun seedLogin() =
+        File(tempDir, "usr/bin/login").apply {
+            parentFile.mkdirs()
+            writeText("")
+        }
 
     @Nested
     inner class ShellVariableTest {
 
         @Test
         fun `SHELL names the nix login when a nix bootstrap is installed`() {
-            val prefix = File(tempDir, "usr")
-            File(prefix, "bin").mkdirs()
-            File(prefix, "bin/login").writeText("")
+            seedLogin()
+            seedBash()
 
             val shell = Environment.buildProcessEnvironment(context, 1234)["SHELL"]
 
@@ -107,8 +125,8 @@ class TerminalShellPathTest {
         }
 
         @Test
-        fun `SHELL names something called bash when no nix bootstrap is installed`() {
-            bundleBash()
+        fun `SHELL names the seeded farm bash when there is no nix bootstrap login`() {
+            seedBash()
 
             val shell = Environment.buildProcessEnvironment(context, 1234)["SHELL"]
 
@@ -118,16 +136,20 @@ class TerminalShellPathTest {
                 "SHELL is what a terminal falls back to with no profile, and the ptyHost " +
                     "keys shell integration off this basename; got $shell"
             )
+            assertEquals(
+                File(tempDir, "usr/seeded-profile/bin/bash").absolutePath, shell,
+                "with no login the fallback is the seeded farm bash, not a bundled symlink; got $shell",
+            )
         }
 
         @Test
-        fun `falls back to the system shell when the bundled one is absent`() {
+        fun `falls back to the system shell when neither login nor farm bash is present`() {
             // The other half of the same branch. Without it, an inverted
             // condition would still satisfy the test above on a device that
             // happens to have the file.
             assertEquals(
                 "/system/bin/sh", Environment.buildProcessEnvironment(context, 1234)["SHELL"],
-                "with no bundled bash on disk there is nothing else to fall back to"
+                "with no login and no farm bash on disk there is nothing else to fall back to"
             )
         }
     }
@@ -137,9 +159,8 @@ class TerminalShellPathTest {
 
         @Test
         fun `the nix profile path names the bootstrap login`() {
-            val prefix = File(tempDir, "usr")
-            File(prefix, "bin").mkdirs()
-            File(prefix, "bin/login").writeText("")
+            seedLogin()
+            seedBash()
             createDefaultSettings()
 
             val path = profilePath()
@@ -151,7 +172,7 @@ class TerminalShellPathTest {
 
         @Test
         fun `the profile path names something called bash without a nix bootstrap`() {
-            bundleBash()
+            seedBash()
             createDefaultSettings()
 
             val path = profilePath()
@@ -162,6 +183,63 @@ class TerminalShellPathTest {
             assertNotEquals(
                 "libbash.so", File(path).name,
                 "naming the library directly is the regression this exists for"
+            )
+            assertEquals(
+                File(tempDir, "usr/seeded-profile/bin/bash").absolutePath, path,
+                "without a login the profile names the farm bash; got $path",
+            )
+        }
+
+        @Test
+        fun `the bash profile does not alias the nix login`() {
+            seedLogin()
+            seedBash()
+            createDefaultSettings()
+
+            val bashPath = bashProfilePath()
+            assertEquals(
+                File(tempDir, "usr/seeded-profile/bin/bash").absolutePath, bashPath,
+                "the bash profile keeps naming farm bash on a Nix install; got $bashPath",
+            )
+            assertEquals(
+                "login", File(profilePath()).name,
+                "the nix profile still enters through login; got ${profilePath()}",
+            )
+        }
+
+        @Test
+        fun `the bash profile falls back to the system shell when no farm bash is present`() {
+            seedLogin()
+            createDefaultSettings()
+
+            assertEquals(
+                "/system/bin/sh", bashProfilePath(),
+                "with no farm bash the bash profile names the system shell, never login",
+            )
+        }
+
+        @Test
+        fun `the python default interpreter is the seeded profile python`() {
+            File(tempDir, "usr/seeded-profile/bin/python3").apply {
+                parentFile.mkdirs()
+                writeText("")
+            }
+            createDefaultSettings()
+
+            assertEquals(
+                File(tempDir, "usr/seeded-profile/bin/python3").absolutePath,
+                pythonInterpreterPath(),
+            )
+        }
+
+        @Test
+        fun `the python default interpreter is the nix-profile python without a seeded farm`() {
+            createDefaultSettings()
+
+            assertEquals(
+                File(tempDir, "home/.nix-profile/bin/python3").absolutePath,
+                pythonInterpreterPath(),
+                "never the bundled usr/bin/python3 symlink, which is no longer created",
             )
         }
 
@@ -197,6 +275,26 @@ class TerminalShellPathTest {
             return Regex("\"path\"\\s*:\\s*\"([^\"]+)\"").find(scope)
                 ?.groupValues?.get(1)
                 ?: error("the terminal profile has no path; block was: ${profiles.take(200)}")
+        }
+
+        private fun bashProfilePath(): String {
+            val settings = File(Environment.getMachineSettingsPath(context))
+            assertTrue(settings.isFile, "no settings file was written at $settings")
+            val profiles = settings.readText()
+                .substringAfter("\"terminal.integrated.profiles.linux\"", "")
+            val bashBlock = Regex("\"bash\"\\s*:\\s*\\{([^{}]*)\\}").find(profiles)?.groupValues?.get(1)
+                ?: error("the bash terminal profile is missing; block was: ${profiles.take(200)}")
+            return Regex("\"path\"\\s*:\\s*\"([^\"]+)\"").find(bashBlock)
+                ?.groupValues?.get(1)
+                ?: error("the bash terminal profile has no path; block was: ${bashBlock.take(200)}")
+        }
+
+        private fun pythonInterpreterPath(): String {
+            val settings = File(Environment.getMachineSettingsPath(context))
+            assertTrue(settings.isFile, "no settings file was written at $settings")
+            return Regex("\"python\\.defaultInterpreterPath\"\\s*:\\s*\"([^\"]+)\"")
+                .find(settings.readText())?.groupValues?.get(1)
+                ?: error("python.defaultInterpreterPath is missing")
         }
     }
 }

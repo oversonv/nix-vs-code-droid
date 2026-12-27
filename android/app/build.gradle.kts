@@ -345,8 +345,10 @@ targetSdk = 28
 
     // CRITICAL: Required for the .so binary bundling trick on Android 14+.
     // Without useLegacyPackaging = true, the Package Manager will not extract
-    // .so files from the APK, and our bundled binaries (libnode.so, libgit.so,
-    // etc.) will not be accessible with execute permission at runtime.
+    // .so files from the APK, and our bundled shim libraries
+    // (libclaude-launch.so, libexec-trampoline.so, etc.) will not be
+    // accessible with execute permission at runtime. (Node, Python and Git
+    // are no longer bundled this way; they come from the Nix profile.)
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -1179,11 +1181,11 @@ object PackagingChecks {
 // Every binary in jniLibs, checked where it is packaged rather than only where
 // it was downloaded.
 //
-// Until this task, each download script ran verify-android-elf.py on the one file
+// Until this task, each producer script ran verify-android-elf.py on the one file
 // it had just installed and that was the only time any of them was examined:
 // nothing asked the question about the directory as a whole at the moment it went
-// into an APK. Two paths reach that moment without a download having run: a build.yml
-// assets-cache hit restores jniLibs/arm64-v8a/ wholesale with every download step
+// into an APK. Two paths reach that moment without a producer having run: a build.yml
+// assets-cache hit restores jniLibs/arm64-v8a/ wholesale with every producer step
 // skipped by `if: cache-hit != 'true'`, and a local `./gradlew assembleDebug`
 // after an old fetch never re-downloads anything. scripts/verify-android-elf.py
 // is hashed into four CI cache keys: build.yml's `downloads-` and `assets-`,
@@ -1195,8 +1197,8 @@ object PackagingChecks {
 //     grep -c 'verify-android-elf.py' .github/workflows/*.yml
 //
 // What that costs when it goes wrong is the quietest failure this project has:
-// a mis-built ripgrep installs perfectly and makes Search return no results,
-// which is indistinguishable from a project that genuinely contains no matches.
+// a mis-built shim library installs perfectly and the feature it backs fails
+// only on device, with no build-time sign of it.
 //
 // Measured on the real bundled set: 11 binaries, all pass, 1.4s across separate
 // interpreter starts and well under that in the single call used here.
@@ -1211,9 +1213,8 @@ val verifyBundledBinaries = tasks.register<Exec>("verifyBundledBinaries") {
     commandLine(
         "python3", "scripts/verify-android-elf.py",
         "--dir", "android/app/src/main/jniLibs/arm64-v8a",
-        // Both directories, matching what every installer passes -- see the
-        // --lib-dir pairs in download-node.sh, download-python.sh and
-        // download-termux-tools.sh. jniLibs is the second one for a reason that is
+        // Both directories, matching what every producer passes. jniLibs is
+        // the second one for a reason that is
         // easy to miss: Android extracts it to nativeLibraryDir, which is on the
         // loader path, so a bundled binary may legitimately name another bundled
         // lib*.so in its DT_NEEDED. Passing only assets/usr/lib here would make
@@ -1225,19 +1226,18 @@ val verifyBundledBinaries = tasks.register<Exec>("verifyBundledBinaries") {
     )
 
     // Runs when jniLibs holds at least one real binary. Keyed on "any", not on
-    // libnode.so: the binary this gate most earns its keep on is ripgrep, which
-    // fetch-vscode-oss.sh installs while download-node.sh installs the runtime, so
-    // keying on Node would skip a tree that had a fetched-but-bad ripgrep and no
-    // Node in it.
+    // any single library, so a tree holding a fetched-but-bad shim beside no
+    // other library is still swept.
     //
     // The ceiling this rests on has one blind spot, measured rather than reasoned:
     // a jniLibs in which EVERY .so is under it is taken for a placeholder tree and
     // skipped, so a directory holding nothing but a 20-byte truncated binary is not
     // examined. One real binary beside it and the sweep runs and catches it --
     // verified, all three states. The blind case cannot yield a working APK and is
-    // caught on the CI path anyway, by build.yml's "Verify assets" step erroring
-    // when libnode.so is under the same 1000 bytes. Tightening it further would
-    // mean distinguishing a truncated binary from the placeholder by content
+    // caught on the CI path anyway, by the workflow's asset verification
+    // erroring when a required library is under the same 1000 bytes.
+    // Tightening it further would mean distinguishing a truncated binary from
+    // the placeholder by content
     // rather than size, and that trade is not worth failing the three jobs that
     // legitimately write a placeholder.
     onlyIf { PackagingChecks.jniLibsHoldsRealBinary(jniLibsDir, stubCeiling) }
@@ -1246,16 +1246,14 @@ val verifyBundledBinaries = tasks.register<Exec>("verifyBundledBinaries") {
         "A bundled binary in jniLibs cannot load on Android.\n" +
             "The FAIL line above names the file and the property it fails.\n" +
             "\n" +
-            "These are placed by the download scripts, so re-run the one that\n" +
-            "owns the file -- scripts/download-node.sh, download-python.sh,\n" +
-            "download-termux-tools.sh, download-musl-loader.sh, or\n" +
-            "fetch-vscode-oss.sh for libripgrep.so -- and let it fail there,\n" +
+            "These are placed by their producer builds (see jniLibProducers),\n" +
+            "so re-run the one that owns the file and let it fail there,\n" +
             "where the message says which upstream package it came from.\n" +
             "\n" +
-            "In CI a cached jniLibs is restored whole with every download step\n" +
+            "In CI a cached jniLibs is restored whole with every producer step\n" +
             "skipped, so a binary here can be older than the tree. It cannot be\n" +
             "older than this checker: scripts/verify-android-elf.py is hashed\n" +
-            "into every download and asset cache key, so tightening it misses\n" +
+            "into every producer and asset cache key, so tightening it misses\n" +
             "the cache and refetches. Re-run the owning script above; do not\n" +
             "bust a cache."
     )
@@ -1277,67 +1275,43 @@ val verifyBundledBinaries = tasks.register<Exec>("verifyBundledBinaries") {
 // produces that bundle is scripts/build-aab.sh, or a bare `./gradlew
 // bundleRelease`, neither of which prepares an asset tree.
 //
-// The names are not a wish list. Each is resolved by absolute path at runtime,
-// from nativeLibraryDir, by Kotlin that ships:
-//   * Environment.kt names libnode.so, libbash.so, libgit.so, libldmusl.so and
-//     libexec-trampoline.so directly;
-//   * FirstRunSetup.setupToolSymlinks() maps bash, git, node, python3, python,
-//     rg, tmux, make, xargs, ssh, ssh-keygen, scp and sftp onto their lib*.so, and
-//     setupGitCore() maps every git-remote-<protocol> onto libgit-remote-curl.so.
-// A missing one is not a degraded feature: the symlink resolves to nothing, and
-// a PATH lookup for the command fails with ENOENT, which on a device is
-// indistinguishable from the tool never having been installed.
+// The names are not a wish list. Each is an NDK shim library built from the
+// sources under scripts/vscodroid-shims/ (libexec-trampoline.so from
+// scripts/exec-trampoline.c) and resolved by absolute path at runtime, from
+// nativeLibraryDir. A missing one is not a degraded feature: the launch that
+// needs it fails with ENOENT on a device, indistinguishable from the helper
+// never having been installed.
+//
+// Deliberately absent: every command-line tool that used to ship as a lib*.so
+// (Node, Python, Git, Bash, ripgrep, tmux, make, xargs, the OpenSSH helpers
+// and the musl loader). Those now come from the Nix profile on device
+// ($filesDir/usr/seeded-profile/bin, then $filesDir/home/.nix-profile/bin),
+// so no bundled binary is required -- or produced -- for them here. Note CI
+// does not build the four shims below yet either; that production step is
+// still to be added by the lane that owns it.
 //
 // Same arming predicate as its neighbours, for the same reason: the lint,
 // unit-test and R8 jobs write a placeholder tree that has no binaries to require.
 val requiredJniLibs = listOf(
-    "libbash.so",
     // Both halves of what starts the Claude Code CLI. Missing, the extension
     // spawns a path that is not there; and a launcher whose --preload names a
     // shim that is not there fails in musl's loader before the CLI runs at all.
     "libclaude-launch.so",
     "libexec-trampoline.so",
-    "libgit.so",
-    "libgit-remote-curl.so",
-    "libldmusl.so",
-    "libmake.so",
     // What moves a device folder's kept copy to a free name without replacing a file
     // made there meanwhile. Missing, the engine looks at the name and then moves, as it
     // did before, with nothing to say the helper is not there.
     "libmove-noreplace.so",
-    "libnode.so",
-    "libpython.so",
-    "libripgrep.so",
-    "libscp.so",
     "libseccomp-shim.so",
-    "libsftp.so",
-    "libssh.so",
-    "libssh-keygen.so",
-    "libtmux.so",
-    "libxargs.so",
 )
 
 // Which script places each of the above, so the failure below can name the one
 // command that fixes it rather than sending the reader to read three scripts.
 val jniLibProducers = mapOf(
-    "libbash.so" to "scripts/download-termux-tools.sh",
     "libclaude-launch.so" to "scripts/build-claude-shim.sh",
     "libexec-trampoline.so" to "scripts/build-exec-trampoline.sh",
-    "libgit.so" to "scripts/download-termux-tools.sh",
-    "libgit-remote-curl.so" to "scripts/download-termux-tools.sh",
-    "libldmusl.so" to "scripts/download-musl-loader.sh",
-    "libmake.so" to "scripts/download-termux-tools.sh",
     "libmove-noreplace.so" to "scripts/build-move-noreplace.sh",
-    "libnode.so" to "scripts/download-node.sh",
-    "libpython.so" to "scripts/download-python.sh",
-    "libripgrep.so" to "scripts/fetch-vscode-oss.sh",
-    "libscp.so" to "scripts/download-termux-tools.sh",
     "libseccomp-shim.so" to "scripts/build-claude-shim.sh",
-    "libsftp.so" to "scripts/download-termux-tools.sh",
-    "libssh.so" to "scripts/download-termux-tools.sh",
-    "libssh-keygen.so" to "scripts/download-termux-tools.sh",
-    "libtmux.so" to "scripts/download-termux-tools.sh",
-    "libxargs.so" to "scripts/download-termux-tools.sh",
 )
 
 val verifyRequiredBinaries = tasks.register("verifyRequiredBinaries") {
@@ -1358,12 +1332,8 @@ val verifyRequiredBinaries = tasks.register("verifyRequiredBinaries") {
                 "jniLibs is missing ${missing.size} of the ${required.size} binaries " +
                     "this app resolves by name:\n" +
                     missing.joinToString("\n") { "  $it   run ${producers[it]}" } +
-                    "\n\nEach is reached through an absolute path in nativeLibraryDir, " +
-                    "so on a device the command it backs fails with ENOENT and looks " +
-                    "exactly like a tool that was never installed.\n" +
-                    "scripts/build-all.sh runs every producer above in the order that " +
-                    "works. scripts/build-aab.sh does not: it builds and signs only, " +
-                    "and packages whatever the last preparation left behind."
+                    "\n\nEach is reached through an absolute path in nativeLibraryDir.\n" +
+                    "Re-run the producer named for each missing binary before assembling."
             )
         }
     }
@@ -1372,8 +1342,8 @@ val verifyRequiredBinaries = tasks.register("verifyRequiredBinaries") {
 // No bundled binary may name a shell it cannot reach.
 //
 // Termux compiles its own prefix bin/sh into the binaries this
-// app ships, and that directory belongs to another application. The download
-// scripts rewrite it, but they name their files one by one, which is the shape
+// app ships, and that directory belongs to another application. The producer
+// builds rewrite it, but they name their files one by one, which is the shape
 // that misses the next binary added beside them. This asks the directory instead,
 // so a binary nobody thought to list is still answered for.
 //
@@ -1406,10 +1376,9 @@ val verifyBundledShellPaths = tasks.register<Exec>("verifyBundledShellPaths") {
             "create that path, so whatever the binary wanted a shell for\n" +
             "fails with ENOENT wherever it runs on a device.\n" +
             "\n" +
-            "Re-run the script that places the file --\n" +
-            "scripts/download-termux-tools.sh, or download-node.sh for\n" +
-            "libnode.so -- which rewrites the path where it installs it.\n" +
-            "A binary neither of them places needs a call adding there.\n" +
+            "Re-run the producer that places the file (see jniLibProducers),\n" +
+            "which rewrites the path where it installs it. A binary no producer\n" +
+            "places needs a call adding there.\n" +
             "\n" +
             "In CI this most likely means a cached jniLibs restored a binary\n" +
             "placed before that rewrite existed: bust the assets cache."
@@ -1437,8 +1406,9 @@ val verifyBundledSshProgramPaths = tasks.register<Exec>("verifyBundledSshProgram
             "path contains '/', execvp() skips PATH and fails with ENOENT on\n" +
             "a device.\n" +
             "\n" +
-            "Re-run scripts/download-termux-tools.sh, which rewrites\n" +
-            "_PATH_SSH_PROGRAM to PATH lookup before verifying ELFs."
+            "No bundled OpenSSH helper ships in jniLibs any more (OpenSSH\n" +
+            "comes from the Nix profile). If this fires, the file above is\n" +
+            "not one this build places -- remove it from jniLibs."
     )
 }
 

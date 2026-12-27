@@ -275,12 +275,15 @@ class EnvironmentTest {
             // test is edited to match, which is a restatement rather than a verdict.
             // They are gone, but one mutation went with them that nothing else here
             // can see -- every getter returns an absolute path whichever binary it
-            // names, so a copy-paste that has getNodePath hand back libgit.so passes
+            // names, so a copy-paste that has getNodePath hand back git passes
             // every assertion in this class.
             //
             // getBashPath is deliberately absent: it has no production caller.
-            assertEquals("libnode.so", Environment.getNodePath(context).substringAfterLast('/'))
-            assertEquals("libgit.so", Environment.getGitPath(context).substringAfterLast('/'))
+            // Node and Git resolve through the Nix profile now (seeded farm
+            // bin first, else ~/.nix-profile/bin): the basenames are the tool
+            // names, never the bundled libnode.so/libgit.so libraries.
+            assertEquals("node", Environment.getNodePath(context).substringAfterLast('/'))
+            assertEquals("git", Environment.getGitPath(context).substringAfterLast('/'))
 
             // The same argument applies to the filesDir-relative getters, and the first
             // version of this test forgot them: every one of these also returns an

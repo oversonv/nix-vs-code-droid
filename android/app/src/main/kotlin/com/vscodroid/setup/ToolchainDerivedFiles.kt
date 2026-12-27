@@ -334,7 +334,7 @@ internal class ToolchainDerivedFiles(private val manager: ToolchainManager) {
 
         rows.putIfAbsent(
             "xdg-open",
-            "xdg-open\t${Environment.getNodePath(manager.context)}\t${manager.filesDir}/server/xdg-open.js",
+            "xdg-open\t${Environment.getHostToolCommand(manager.context, Environment.getNodePath(manager.context)).joinToString("\t")}\t${manager.filesDir}/server/xdg-open.js",
         )
         addNpmRows(rows)
         val setAside = addGitHelperRows(rows, GIT_EXTENSION_DIST, GIT_HELPER_SCRIPTS) +

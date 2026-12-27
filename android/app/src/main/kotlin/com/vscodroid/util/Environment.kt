@@ -11,27 +11,17 @@ import java.security.MessageDigest
 object Environment {
 
     fun buildProcessEnvironment(context: Context, port: Int): Map<String, String> {
-        val nativeLibDir = context.applicationInfo.nativeLibraryDir
         val filesDir = context.filesDir.absolutePath
         val cacheDir = context.cacheDir.absolutePath
         val homeDir = "$filesDir/home"
 
-        // Use bundled bash if available, otherwise fall back to system shell.
-        //
-        // SHELL names the usr/bin/bash symlink rather than the .so it points at,
-        // and that indirection is what makes shell integration possible at all.
-        // The ptyHost picks the injection arguments from a table keyed by the
-        // executable's *basename*: `bash` maps to
-        // ["--init-file", "{0}/shellIntegration-bash.sh"], `libbash.so` matches
-        // nothing. The indirection pays twice, because setupToolSymlinks()
-        // re-points the link on every launch, so a reinstall that moves
-        // nativeLibraryDir cannot leave it dangling.
-        //
-        // SHELL is what a terminal falls back to when no profile supplies a
-        // default, so the basename has to be right on that path too, but it is
-        // not the only path. `terminal.integrated.profiles.linux` is read; see
-        // createDefaultSettings() in FirstRunSetup for why `linux` is the suffix
-        // the workbench looks up on Android.
+        // SHELL comes from getTerminalShellPath(): the Nix bootstrap's
+        // `bin/login` when installed, else the profile `bash`, else the
+        // system shell. Tools (bash/node/git/...) come from the Nix profile
+        // bins (see getProfileBin), not from bundled usr/bin symlinks: no
+        // jniLibs binaries are shipped, so those links were never created
+        // and spawns failed ENOENT. A profile `bash` still gets ptyHost
+        // shell integration, which keys off the executable basename.
         val shell = getTerminalShellPath(context)
 
         // Use xterm-256color for bundled bash (full PTY via node-pty native).
@@ -47,31 +37,27 @@ object Environment {
         // on its own.
         val toolchainEnv = getToolchainEnvironment(context)
         val extraPath = toolchainEnv.remove("__TOOLCHAIN_EXTRA_PATH")
-        // The trampoline directory sits between the bundled binaries and
-        // usr/bin, and both sides of that placement are load-bearing.
-        //
-        // Ahead of usr/bin, because for a toolchain that installs into usr/bin
-        // the two hold the same names: `usr/bin/ruby` IS the Ruby interpreter,
-        // an ELF under filesDir that SELinux refuses to execve, and
-        // `usr/bin/java` is a symlink onto the JDK's. Whichever comes first is
-        // what a bare-name lookup finds, so with usr/bin first the trampoline
-        // would never be reached and every programmatic invocation would go on
-        // failing with EACCES.
-        //
-        // Behind nativeLibDir, because that is where bash, node, git and rg
-        // live as real executables and no toolchain may shadow them.
-        //
-        // Present on every device, which it was not until `xdg-open` moved in.
-        // The generator used to create this directory only when a toolchain had
-        // put something in it, so on a device with none the entry named nothing
-        // and cost one failed lookup per command. It now always carries at least
-        // the browser opener, which is a command the editor needs whether or not
-        // a toolchain was ever installed.
+        // Profile bins first: node/git/bash/rg/... resolve to the Nix
+        // seeded farm (first launch) or the real ~/.nix-profile (after a
+        // switch). Both are listed, seeded first, so a tool present in
+        // either profile is found; the singular getProfileBin() preference
+        // (seeded farm if it exists, else .nix-profile) is for the tools
+        // named by absolute path. Behind them sits extraPath, which carries
+        // nativeLibraryDir and the toolchain trampoline dir: the trampoline
+        // must stay ahead of usr/bin, because a toolchain that installs
+        // into usr/bin puts the raw ELF there under the command's own name
+        // and SELinux refuses execve under filesDir (EACCES), so usr/bin
+        // first would never reach the trampoline. usr/bin (login script,
+        // trampoline-backed installs) and then /system/bin last.
+        val profileBins = buildList {
+            if (File(getSeededProfileBin(context)).isDirectory) {
+                add(getSeededProfileBin(context))
+            }
+            add(getNixProfileBin(context))
+        }
         val basePath = "$filesDir/usr/bin"
-        val path = if (extraPath != null)
-            "$basePath:$extraPath:/system/bin"
-        else
-            "$basePath:/system/bin"
+        val path = (profileBins + listOfNotNull(extraPath, basePath, "/system/bin"))
+            .joinToString(":")
 
         // Preload that corrects two platform checks on Android, and nothing else.
         // process.platform reads "linux" only when the npm/npx functions or their
@@ -167,7 +153,10 @@ object Environment {
             "TERMINFO" to "$filesDir/usr/share/terminfo",
             "LANG" to "en_US.UTF-8",
             "PREFIX" to "$filesDir/usr",
-            "PYTHONHOME" to "$filesDir/usr",
+            // No PYTHONHOME: it named the bundled layout ($filesDir/usr).
+            // A Nix python is a farm/profile symlink into the store and
+            // locates its own prefix; forcing $filesDir/usr would point it
+            // at a tree that is not a Python prefix.
             // Where Python may write bytecode, instead of the
             // PYTHONDONTWRITEBYTECODE=1 that stood here and taxed every import.
             //
@@ -191,9 +180,12 @@ object Environment {
             // so `pip uninstall` in a venv lists those files as ones it will not
             // remove; they go with the cache.
             "PYTHONPYCACHEPREFIX" to "$cacheDir/pycache",
-            "GIT_EXEC_PATH" to "$filesDir/usr/lib/git-core",
-            "GIT_TEMPLATE_DIR" to "$filesDir/usr/share/git-core/templates",
-            "GIT_CONFIG_SYSTEM" to "$filesDir/usr/etc/gitconfig",
+            // No GIT_EXEC_PATH / GIT_TEMPLATE_DIR / GIT_CONFIG_SYSTEM: those
+            // named the bundled layout under usr/. A Nix git uses its
+            // compiled-in exec path and template dir (the farm carries
+            // lib/git-core and share/git-core/templates entries pointing
+            // into the store), and no system gitconfig is written any more
+            // (setupGitCoreImpl is a no-op now).
             // The config is chosen when ssh runs, not here: this map is built once when the
             // server starts and every terminal and task inherits it, while ~/.ssh/config can
             // be deleted, or be a link into a dotfiles folder that goes away and comes back.
@@ -205,7 +197,7 @@ object Environment {
             // prints the options, and the value only works through a shell. Word splitting
             // keeps the paths whole because this app's data paths hold no blank and no glob
             // character, which the fixed -F path before this relied on as well.
-            "GIT_SSH_COMMAND" to "$nativeLibDir/libssh.so \$(if [ -r $homeDir/.ssh/config ]; " +
+            "GIT_SSH_COMMAND" to "${getProfileToolPath(context, "ssh")} \$(if [ -r $homeDir/.ssh/config ]; " +
                 "then echo -F $homeDir/.ssh/config; " +
                 "else echo ${sshDefaults(homeDir).joinToString(" ") { (key, value) -> "-o $key=$value" }}; fi)",
             // Directory lookup must not restore roots excluded from the bundle.
@@ -271,7 +263,13 @@ object Environment {
             // Python's cryptography asks at import and warns when it is missing, and
             // an old PKCS#12 file needs its RC2.
             "OPENSSL_MODULES" to "$filesDir/usr/lib/ossl-modules",
-            "NPM_CONFIG_PREFIX" to "$filesDir/usr",
+            // Repointed from $filesDir/usr (the bundled prefix) to the Nix
+            // profile prefix: npm's global file is $prefix/etc/npmrc and
+            // `npm -g` installs under $prefix. createNpmWrappersImpl still
+            // writes the global file under usr/etc/npmrc, but it
+            // early-returns unless the bundled npm was extracted, so on a
+            // Nix install that path is not written; see report.
+            "NPM_CONFIG_PREFIX" to getProfileDir(context),
             "NPM_CONFIG_CACHE" to "$cacheDir/npm-cache",
             // Beside npm's, for the same reason: a cache Clear Caches can empty and
             // Android can reclaim. Unset, pip keeps downloaded wheels in
@@ -282,8 +280,8 @@ object Environment {
             // vendor/<arch>-<platform>/, a directory that cannot exist here,
             // since process.platform reports "android" and the builds shipped
             // are for glibc and musl. Unset, it finds nothing and searching
-            // fails with no explanation. Falsy sends it to `rg` on PATH, which
-            // is the statically linked build already bundled as libripgrep.so.
+            // fails with no explanation. Falsy sends it to `rg` on PATH: the
+            // Nix profile ripgrep (seeded farm or .nix-profile).
             "USE_BUILTIN_RIPGREP" to "0",
             // Where the Jupyter extension from Open VSX finds a zeromq addon it
             // can load. Its own prebuilds are for glibc and musl, so without this
@@ -349,8 +347,65 @@ object Environment {
         }
     }
 
+    // -- Nix profile tool resolution -------------------------------------
+    // Bundled tools are gone: the APK ships no jniLibs node/git/python/...
+    // binaries, so usr/bin/<tool> symlinks into nativeLibraryDir were never
+    // created and spawns failed ENOENT. Tools resolve from the Nix
+    // profiles instead, generically (no version pinning): the seeded
+    // symlink farm under the bootstrap prefix on first launch, and the
+    // real ~/.nix-profile after a `nix-on-droid switch`.
+
+    /** The seeded symlink farm's root: `$filesDir/usr/seeded-profile`. */
+    fun getSeededProfileDir(context: Context): String =
+        "${context.filesDir}/usr/seeded-profile"
+
+    fun getSeededProfileBin(context: Context): String =
+        "${getSeededProfileDir(context)}/bin"
+
+    /** The real profile's root: `$filesDir/home/.nix-profile`. */
+    fun getNixProfileDir(context: Context): String =
+        "${getHomeDir(context)}/.nix-profile"
+
+    fun getNixProfileBin(context: Context): String =
+        "${getNixProfileDir(context)}/bin"
+
+    /**
+     * The active profile root: the seeded farm when it exists (first
+     * launch, before any switch), else the real `.nix-profile`.
+     */
+    fun getProfileDir(context: Context): String =
+        if (File(getSeededProfileDir(context)).isDirectory) {
+            getSeededProfileDir(context)
+        } else {
+            getNixProfileDir(context)
+        }
+
+    /** The active profile's `bin` directory. See [getProfileDir]. */
+    fun getProfileBin(context: Context): String =
+        "${getProfileDir(context)}/bin"
+
+    /** A tool in the active profile's `bin`. See [getProfileBin]. */
+    fun getProfileToolPath(context: Context, name: String): String =
+        "${getProfileBin(context)}/$name"
+
     fun getNodePath(context: Context): String =
-        "${context.filesDir}/usr/bin/node"
+        getProfileToolPath(context, "node")
+
+    /**
+     * The command prefix that actually executes [getNodePath]'s tool on the
+     * host. Profile tools are guest-view symlinks into `/nix/store/...`;
+     * outside proot those absolute targets do not resolve, and the store
+     * ELF cannot be execve'd from filesDir anyway. When a Nix bootstrap is
+     * installed the server therefore enters through its `bin/login`
+     * (proot), whose `login-inner` execs the given command via
+     * `/usr/bin/env` (`"$@"` branch) inside the guest. Without a bootstrap
+     * (legacy fallback tree) the profile tool is named directly.
+     */
+    fun getHostToolCommand(context: Context, toolPath: String): List<String> {
+        val login = File(context.filesDir, "usr/bin/login")
+        return if (login.isFile) listOf(login.absolutePath, toolPath)
+        else listOf(toolPath)
+    }
 
     fun getServerScript(context: Context): String =
         "${context.filesDir}/server/server.js"
@@ -631,58 +686,49 @@ object Environment {
         "${context.filesDir}/server"
 
     /**
-     * The bash binary itself, under `nativeLibraryDir`.
+     * The profile `bash` (seeded farm or `.nix-profile`, see
+     * [getProfileBin]).
      *
-     * ⚠️ Has no production caller, and that is the point rather than an oversight,
-     * so a sweep for unused code should leave it here. It is the wrong answer for
-     * the terminal profile and [getTerminalShellPath] below is the right one; the
-     * two exist side by side so the difference is visible at the place someone
-     * would reach for either. `TerminalShellPathTest` is built on that contrast.
-     *
-     * Production that genuinely wants the binary spells it out at the point of use
-     * (`FirstRunSetup.createNpmWrappers`), because it wants the `.so` knowingly.
+     * Has no production caller, and that is the point rather than an
+     * oversight, so a sweep for unused code should leave it here: it is
+     * the wrong answer for the terminal profile and
+     * [getTerminalShellPath] below is the right one; the two exist side
+     * by side so the difference is visible at the place someone would
+     * reach for either. Tests call it. Repointed from the old
+     * `usr/bin/bash` bundled-symlink path to the profile bash, so the
+     * no-production-caller contract is unchanged but the value is now a
+     * real Nix tool path rather than a symlink that is never created.
      */
     fun getBashPath(context: Context): String =
-        "${context.filesDir}/usr/bin/bash"
+        getProfileToolPath(context, "bash")
 
     /**
      * The shell to name in the terminal profile.
      *
-     * With a Nix bootstrap installed this is its `bin/login`: a
-     * `#!/system/bin/sh` script that enters proot and hands off to
-     * `login-inner`, which sources the seeded profile (or the user's real
-     * `~/.nix-profile` after the first `nix-on-droid switch`) and execs the
-     * configured shell. The `login` basename matches no ptyHost
-     * shell-integration case, so integration stays off for Nix terminals —
-     * accepted in increment 1 rather than pretending a store bash is the
-     * bundled one.
-     *
-     * Without a Nix bootstrap (legacy fallback tree, or before first
-     * install) this keeps naming the maintained `usr/bin/bash` symlink,
-     * never the `nativeLibraryDir` binary it points at: VS Code decides
-     * shell-integration injection by executable *basename*, and `bash`
-     * matches while `libbash.so` matches nothing. The symlink is
-     * re-pointed by `setupToolSymlinks()` on every launch, so it cannot go
-     * stale when a reinstall moves `nativeLibraryDir`.
+     * Fallback chain: the Nix bootstrap's `usr/bin/login` when installed
+     * (`#!/system/bin/sh` script entering proot, sourcing the seeded
+     * profile or the real `~/.nix-profile`), then the profile `bash`
+     * ([getBashProfilePath]), then `/system/bin/sh`. The `login` basename
+     * matches no ptyHost shell-integration case, so integration stays off
+     * for Nix terminals; a profile `bash` basename does match.
      */
     fun getTerminalShellPath(context: Context): String {
         val login = File(context.filesDir, "usr/bin/login")
         if (login.isFile) return login.absolutePath
-        val bash = File(context.filesDir, "usr/bin/bash")
-        return if (bash.exists()) bash.absolutePath else "/system/bin/sh"
+        return getBashProfilePath(context)
     }
 
     /**
-     * The bundled-bash path for the legacy `bash` terminal profile.
+     * The profile-bash path for the legacy `bash` terminal profile.
      *
      * Distinct from [getTerminalShellPath]: on a Nix install the default
-     * profile enters through `bin/login`, while this profile keeps naming
-     * the maintained `usr/bin/bash` symlink (basename `bash`, so VS Code
-     * shell integration still applies to it). Falls back to the system
-     * shell when the bundled link target is absent.
+     * profile enters through `bin/login`, while this profile names the
+     * profile `bash` (basename `bash`, so VS Code shell integration still
+     * applies to it). Falls back to the system shell when no profile bash
+     * is on disk.
      */
     fun getBashProfilePath(context: Context): String {
-        val bash = File(context.filesDir, "usr/bin/bash")
+        val bash = File(getProfileToolPath(context, "bash"))
         return if (bash.exists()) bash.absolutePath else "/system/bin/sh"
     }
 
@@ -742,7 +788,7 @@ object Environment {
         "${context.filesDir}/$SELF_EXE_PRELOAD_ASSET"
 
     fun getGitPath(context: Context): String =
-        "${context.filesDir}/usr/bin/git"
+        getProfileToolPath(context, "git")
 
     /**
      * What `claudeCode.claudeProcessWrapper` names, and what starts the CLI.
