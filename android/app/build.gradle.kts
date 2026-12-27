@@ -1652,6 +1652,36 @@ gradle.taskGraph.whenReady {
 // this file are built from one list; see `finalizedGates` there.
 val bundleSizeProducer = "bundleRelease"
 
+// Restored: the toolchain-pack removal (e7b94d1) deleted this registration
+// along with the Ruby/C++ pack gates, leaving `finalizedGates` referencing a
+// name that no longer resolves and breaking script compilation for every
+// invocation (run 52173826321). The check itself is pack-independent.
+val checkBundleSize = tasks.register<Exec>("checkBundleSize") {
+    group = "verification"
+    description = "Checks the finished bundle against the limits Play enforces."
+
+    val aab = layout.buildDirectory.file("outputs/bundle/release/app-release.aab")
+
+    workingDir = rootProject.projectDir.parentFile
+    commandLine(
+        "python3", "scripts/check-bundle-size.py",
+        "android/app/build/outputs/bundle/release/app-release.aab",
+    )
+
+    // The bundle is a Gradle product, so this cannot be a dependency of the
+    // packaging step: it reads what that step produces. Wired as `finalizedBy`
+    // on bundleRelease below, and guarded here so an invocation from anywhere
+    // else does not fail for a file that was never built.
+    onlyIf { aab.get().asFile.isFile }
+
+    failOnExit(
+        "The bundle is over a limit Play enforces. The output above names\n" +
+            "which one and by how much. The base module cap is a compressed\n" +
+            "download size, so it moves with what compresses, not only with\n" +
+            "what is added."
+    )
+}
+
 // The privacy policy makes a closed statement about permissions, and the set it
 // has to match is the MERGED one: AGP folds in every library's declarations, and
 // the Play listing shows that result rather than this app's own manifest. The
