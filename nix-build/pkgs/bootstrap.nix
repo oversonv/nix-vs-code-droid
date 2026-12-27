@@ -49,9 +49,9 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
   # path, records separated by a blank line. Parse it as a line stream
   # (group consecutive non-blank lines) rather than split("\n\n"): any
   # leading/trailing/doubled blank line would otherwise survive as a
-  # "record" whose first line is empty, and --load-db then fails with
-  # "hash '' has wrong length for hash algorithm 'sha256'" (observed in
-  # run 52143588931: the empty block was written first). Re-emit each kept
+  # "record" whose first line is empty, and --load-db then fails on an
+  # empty hash (observed in run 52143588931: the empty block was first).
+  # Re-emit each kept
   # record verbatim, exactly one blank line between records.
   ${python3}/bin/python3 - preexisting-store-paths ${seededClosure}/registration filtered-registration <<'PYEOF'
   import sys

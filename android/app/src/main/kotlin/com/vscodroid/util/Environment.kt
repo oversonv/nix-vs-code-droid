@@ -673,6 +673,20 @@ object Environment {
     }
 
     /**
+     * The bundled-bash path for the legacy `bash` terminal profile.
+     *
+     * Distinct from [getTerminalShellPath]: on a Nix install the default
+     * profile enters through `bin/login`, while this profile keeps naming
+     * the maintained `usr/bin/bash` symlink (basename `bash`, so VS Code
+     * shell integration still applies to it). Falls back to the system
+     * shell when the bundled link target is absent.
+     */
+    fun getBashProfilePath(context: Context): String {
+        val bash = File(context.filesDir, "usr/bin/bash")
+        return if (bash.exists()) bash.absolutePath else "/system/bin/sh"
+    }
+
+    /**
      * The exec interceptor's place under `usr/lib`, the same string relative to
      * `assets/` and to filesDir, so the extraction and [getExecPreloadPath] name
      * one file.

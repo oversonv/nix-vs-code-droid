@@ -385,7 +385,7 @@ internal fun FirstRunSetup.writeDefaultSettings(): Boolean {
                     "icon": "terminal-bash"
                 },
                 "bash": {
-                    "path": "${Environment.getTerminalShellPath(context)}",
+                    "path": "${Environment.getBashProfilePath(context)}",
                     "args": [],
                     "icon": "terminal-bash"
                 }
