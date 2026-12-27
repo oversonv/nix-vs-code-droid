@@ -83,7 +83,10 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
 
   # FORK: ship no UNINTIALISED marker (see FORK-NOTES.md). The marker was
   # materialised by setup-etc.sh + dereference above as a real file under
-  # etc/static and a symlink under etc/.
+  # etc/static and a symlink under etc/. etc/static is copied from the
+  # read-only activation package, so make its directory writable first
+  # (run 52173577358: rm Permission denied on the 0555 directory).
+  chmod u+w $out/etc/static
   rm --force $out/etc/static/UNINTIALISED $out/etc/UNINTIALISED
   # === END FORK ==========================================================
 
