@@ -45,21 +45,30 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
 
   # Register the seeded closure in the copied nix DB. Registration is
   # filtered to paths not already present in the static tarball store.
-  # Registration file format is `nix-store --dump-db` text: one block per
-  # path (first line = store path), blocks separated by a blank line.
+  # Registration file format is `nix-store --dump-db` text: one record per
+  # path, records separated by a blank line. Parse it as a line stream
+  # (group consecutive non-blank lines) rather than split("\n\n"): any
+  # leading/trailing/doubled blank line would otherwise survive as a
+  # "record" whose first line is empty, and --load-db then fails with
+  # "hash '' has wrong length for hash algorithm 'sha256'" (observed in
+  # run 52143588931: the empty block was written first). Re-emit each kept
+  # record verbatim, exactly one blank line between records.
   ${python3}/bin/python3 - preexisting-store-paths ${seededClosure}/registration filtered-registration <<'PYEOF'
   import sys
   skip = set(open(sys.argv[1]).read().splitlines())
-  blocks = open(sys.argv[2]).read().split("\n\n")
-  out = []
-  for block in blocks:
-      lines = block.strip("\n").splitlines()
-      if not lines:
-          continue
-      if lines[0].strip() in skip:
-          continue
-      out.append(block)
-  open(sys.argv[3], "w").write("\n\n".join(out) + "\n\n")
+  records = []
+  current = []
+  for line in open(sys.argv[2]).read().splitlines():
+      if line.strip() == "":
+          if current:
+              records.append(current)
+              current = []
+      else:
+          current.append(line)
+  if current:
+      records.append(current)
+  out = ["\n".join(rec) for rec in records if rec[0].strip() not in skip]
+  open(sys.argv[3], "w").write("\n\n".join(out) + ("\n\n" if out else ""))
   PYEOF
 
   # Load the seeded store DB with the tarball Nix on native builds; use the
