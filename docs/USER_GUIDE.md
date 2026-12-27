@@ -2000,7 +2000,7 @@ editor still works, and on a blank screen it does not:
 projects: internal storage is not exposed over USB or MTP, and `adb pull` cannot
 read it from a release build. What is left:
 
-- A debug build is readable with `adb shell run-as vscodroid.nixos.debug`, and its
+- A debug build is readable with `adb shell run-as vscodroid.nixos`, and its
   projects can be copied out from there. The release builds refuse `run-as`.
 - An install that still keeps its projects on shared storage can be read as
   before, with USB debugging on:

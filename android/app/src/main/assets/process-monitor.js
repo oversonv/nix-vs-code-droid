@@ -423,7 +423,7 @@ function classify(argv) {
 
     // Main Android app process: not a phantom, managed by Activity Manager.
     // Its cmdline is just the package name. Other processes also have the package
-    // name in their binary PATH (e.g. /data/app/.../vscodroid.nixos.debug-.../lib/...)
+    // name in their binary PATH (e.g. /data/app/.../vscodroid.nixos-.../lib/...)
     // so we must check for exact match, not substring.
     if (/^(?:com\.vscodroid|vscodroid\.nixos)(\.\w+)?$/.test(cmd)) return 'app';
 

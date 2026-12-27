@@ -8,7 +8,7 @@ import android.provider.DocumentsContract;
 
 /** Grants only this APK's fixed disposable tree to the debug application. */
 public final class SafProviderGrantReceiver extends BroadcastReceiver {
-    public static final String TARGET_PACKAGE = "vscodroid.nixos.debug";
+    public static final String TARGET_PACKAGE = "vscodroid.nixos";
     public static final String GRANT = "com.vscodroid.test.saf.GRANT";
     public static final String REVOKE = "com.vscodroid.test.saf.REVOKE";
 

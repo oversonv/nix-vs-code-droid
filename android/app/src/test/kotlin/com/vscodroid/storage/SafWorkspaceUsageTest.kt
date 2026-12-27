@@ -276,10 +276,10 @@ class SafWorkspaceUsageTest : SafInitialSyncTestBase() {
             setOf(firstHash),
             SafStorageManager.mirrorNamesForPaths(
                 listOf(
-                    "/data/data/vscodroid.nixos.debug/files/saf-mirrors/$firstHash/a",
-                    "/data/user/0/vscodroid.nixos.debug/files/saf-mirrors/by-name/$firstHash/Project/b",
+                    "/data/data/vscodroid.nixos/files/saf-mirrors/$firstHash/a",
+                    "/data/user/0/vscodroid.nixos/files/saf-mirrors/by-name/$firstHash/Project/b",
                 ),
-                "/data/user/0/vscodroid.nixos.debug/files/saf-mirrors",
+                "/data/user/0/vscodroid.nixos/files/saf-mirrors",
             ),
             "/data/data and /data/user/0 aliases for the same mirror must count as one folder",
         )

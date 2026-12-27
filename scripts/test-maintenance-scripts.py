@@ -132,7 +132,7 @@ case "$*" in
         else
             printf 'Success\n'
         fi ;;
-    'shell pm clear vscodroid.nixos.debug') printf 'Success\n' ;;
+    'shell pm clear vscodroid.nixos') printf 'Success\n' ;;
     *) printf 'Unexpected stub call: %s\n' "$*" >&2; exit 97 ;;
 esac
 '''
@@ -161,7 +161,7 @@ def device_setup(source, root):
 set -uo pipefail
 ROOT_DIR="$PWD"
 APK_PATH="$PWD/app.apk"
-PKG=vscodroid.nixos.debug
+PKG=vscodroid.nixos
 DEVICE=""
 [ "$SCENARIO" = selected-device ] && DEVICE=fixture-device
 PASS=0 FAIL=0 SKIP=0 FAILURES=""
@@ -203,11 +203,11 @@ if [ "$SCENARIO" = skip-install ]; then SKIP_BUILD=false; SKIP_INSTALL=true; fi
 LAUNCH_ADB = '''#!/bin/bash
 printf '%s\n' "$*" >> "$CALL_LOG"
 case "$*" in
-    'shell am force-stop vscodroid.nixos.debug'|'shell am start -n vscodroid.nixos.debug/com.vscodroid.SplashActivity') exit 0 ;;
+    'shell am force-stop vscodroid.nixos'|'shell am start -n vscodroid.nixos/com.vscodroid.SplashActivity') exit 0 ;;
     'shell uiautomator dump /sdcard/ui.xml') exit 0 ;;
     'shell cat /sdcard/ui.xml') printf '<hierarchy rotation="0"></hierarchy>\n' ;;
-    'shell run-as vscodroid.nixos.debug id -u') printf '10123\n' ;;
-    'shell cmd package list packages -U vscodroid.nixos.debug'|'shell pm list packages -U vscodroid.nixos.debug') printf 'package:vscodroid.nixos.debug uid:10123\n' ;;
+    'shell run-as vscodroid.nixos id -u') printf '10123\n' ;;
+    'shell cmd package list packages -U vscodroid.nixos'|'shell pm list packages -U vscodroid.nixos') printf 'package:vscodroid.nixos uid:10123\n' ;;
     'shell ps -A'|'shell ps -A -o UID,ARGS')
         if [ "$*" = 'shell ps -A' ]; then
             printf 'USER PID PPID VSZ RSS WCHAN ADDR S NAME\n'
@@ -244,7 +244,7 @@ def device_launch(source, root):
         case.mkdir()
         observed = run(["/bin/bash", str(source)], case,
                        {"PATH": str(bin_dir) + ":/usr/bin:/bin", "ADB": str(bin_dir / "adb"),
-                        "PKG": "vscodroid.nixos.debug", "SCENARIO": label,
+                        "PKG": "vscodroid.nixos", "SCENARIO": label,
                         "CALL_LOG": str(case / "calls.txt")})
         observed["calls"] = (case / "calls.txt").read_text().splitlines()
         cases[label] = observed
@@ -1466,11 +1466,11 @@ fail() { printf 'FAIL %s: %s\\n' "$1" "$2"; exit 1; }
                 case.mkdir()
                 write(case / "adb", '''#!/bin/bash
 case "$*" in
-    'shell run-as vscodroid.nixos.debug grep -c '*)
+    'shell run-as vscodroid.nixos grep -c '*)
         case "$SCENARIO" in nonempty) printf '1\n' ;; missing|unreadable) exit 1 ;; *) printf '0\n'; exit 1 ;; esac ;;
-    'shell run-as vscodroid.nixos.debug wc -c '*)
+    'shell run-as vscodroid.nixos wc -c '*)
         case "$SCENARIO" in missing|unreadable) exit 1 ;; corrupt-recorded-empty) printf '4 cert.pem\n' ;; *) printf '0 cert.pem\n' ;; esac ;;
-    'shell run-as vscodroid.nixos.debug cat '*)
+    'shell run-as vscodroid.nixos cat '*)
         case "$SCENARIO" in recorded-empty|corrupt-recorded-empty) printf '%s\n' "$RECORDED_CA_FINGERPRINT" ;; *) exit 1 ;; esac ;;
     'shell ls '*) printf 'root-one\nroot-two\n' ;;
     *) printf 'Unexpected stub call: %s\n' "$*" >&2; exit 97 ;;
@@ -1479,7 +1479,7 @@ esac
                 preamble = '''#!/bin/bash
 set -uo pipefail
 ADB="$PWD/adb"
-PKG=vscodroid.nixos.debug
+PKG=vscodroid.nixos
 PASS=0 FAIL=0 SKIP=0 FAILURES=""
 RED="" GREEN="" YELLOW="" RESET=""
 '''
@@ -2707,7 +2707,7 @@ exit 0
 set -uo pipefail
 ROOT_DIR={json.dumps(str(SOURCE))}
 ADB="$PWD/adb"
-PKG=vscodroid.nixos.debug
+PKG=vscodroid.nixos
 VERBOSE=false
 SERVER_PORT=""
 PASS=0 FAIL=0 SKIP=0 FAILURES=""
@@ -2728,9 +2728,9 @@ RED="" GREEN="" YELLOW="" RESET=""
         header = "USER PID PPID VSZ RSS WCHAN ADDR S NAME"
         app = "u0_a123 {} 1 1000 100 0 0 S {}"
         others = [app.format(9, "/system/bin/surfaceflinger")]
-        ours = [app.format(10, "vscodroid.nixos.debug")] + [
-            app.format(11 + n, "/data/app/~~x==/vscodroid.nixos.debug-y==/lib/arm64/libnode.so") for n in range(3)]
-        many = ours + [app.format(20 + n, "/data/user/0/vscodroid.nixos.debug/files/usr/bin/bash") for n in range(8)]
+        ours = [app.format(10, "vscodroid.nixos")] + [
+            app.format(11 + n, "/data/app/~~x==/vscodroid.nixos-y==/lib/arm64/libnode.so") for n in range(3)]
+        many = ours + [app.format(20 + n, "/data/user/0/vscodroid.nixos/files/usr/bin/bash") for n in range(8)]
         for label, listing, verdict in (("ours", [header] + others + ours, "PASS"),
                                         ("none", [header] + others, "FAIL"),
                                         ("silent", [], "SKIP"),
@@ -2740,7 +2740,7 @@ RED="" GREEN="" YELLOW="" RESET=""
                 case.mkdir()
                 write(case / "listing", "".join(line + "\n" for line in listing))
                 write(case / "adb", '#!/bin/bash\n[ "$*" = "shell ps -A" ] || exit 97\ncat "$LISTING"\n', True)
-                script = ('#!/bin/bash\nset -uo pipefail\nADB="$PWD/adb"\nPKG=vscodroid.nixos.debug\n'
+                script = ('#!/bin/bash\nset -uo pipefail\nADB="$PWD/adb"\nPKG=vscodroid.nixos\n'
                           'VERBOSE=false\nPASS=0 FAIL=0 SKIP=0 FAILURES=""\nRED="" GREEN="" YELLOW="" RESET=""\n'
                           + functions + "\n" + phase)
                 write(case / "count.sh", script)

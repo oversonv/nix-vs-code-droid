@@ -42,10 +42,9 @@ about the pairing written in the same name. This one asks the artefact instead.
 
 Names are compared on their last dot-separated segment. That is not laziness
 about `android.permission.` prefixes: the app-defined receiver permission is
-named after the applicationId, so it is `com.vscodroid.DYNAMIC_RECEIVER_...` in
-a release build and `vscodroid.nixos.debug.DYNAMIC_RECEIVER_...` in a debug one,
-and a comparison on the full name would answer differently for the same
-document depending on which variant last built. The cost is that two permissions
+named after the applicationId. Both build variants now use
+`vscodroid.nixos.DYNAMIC_RECEIVER_...`, so a comparison on the full name
+answers identically for the same document. The cost is that two permissions
 sharing a final segment would be conflated; nothing in this app or its
 dependencies has that shape, and a collision would show up as a name the
 document is asked for and does not carry.

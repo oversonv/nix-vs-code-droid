@@ -2268,11 +2268,11 @@ for (const value of ['', 'files/untitled-workspaces']) {
         return { ...result, output: `${result.stdout || ''}${result.stderr || ''}` };
     };
 
-    const once = bootAs('vscodroid.nixos.debug');
+    const once = bootAs('vscodroid.nixos');
     assert.strictEqual(once.status, 0, `a start with a callback page should boot cleanly:\n${once.output}`);
     const first = fs.readFileSync(pagePath, 'utf8');
     assert.ok(
-        first.includes("#Intent;scheme=vscodroid;package=vscodroid.nixos.debug;end'"),
+        first.includes("#Intent;scheme=vscodroid;package=vscodroid.nixos;end'"),
         `the callback intent is not pinned to the package, so any app declaring the scheme is offered the sign-in:\n${first}`,
     );
     // The per-run secret this page used to carry is gone: /callback is answered
@@ -2282,7 +2282,7 @@ for (const value of ['', 'files/untitled-workspaces']) {
     // but the package.
     assert.ok(!/nonce/i.test(first), `the callback page carries a secret again:\n${first}`);
 
-    const twice = bootAs('vscodroid.nixos.debug');
+    const twice = bootAs('vscodroid.nixos');
     assert.strictEqual(twice.status, 0, `a second start should boot cleanly:\n${twice.output}`);
     const second = fs.readFileSync(pagePath, 'utf8');
     assert.strictEqual((second.match(/package=/g) || []).length, 1, `a second start stacked the package:\n${second}`);

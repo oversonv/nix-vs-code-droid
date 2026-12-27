@@ -299,7 +299,6 @@ targetSdk = 28
             }
         }
         debug {
-            applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             // Which of the 2000-odd unit tests actually reach a line, answered by
