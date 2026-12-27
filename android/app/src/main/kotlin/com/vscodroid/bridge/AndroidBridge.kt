@@ -1580,7 +1580,6 @@ class AndroidBridge(
         var stage: File? = null
         var interrupted = false
         try {
-            val nativeLibDir = context.applicationInfo.nativeLibraryDir
             val homeDir = "${context.filesDir}/home"
             val sshDir = File(homeDir, ".ssh")
             sshDir.mkdirs()
@@ -1632,7 +1631,6 @@ class AndroidBridge(
                 )
             ).apply {
                 environment()["HOME"] = homeDir
-                environment()["LD_LIBRARY_PATH"] = "$nativeLibDir:${context.filesDir}/usr/lib"
                 redirectErrorStream(true)
             }.start()
             child = process
