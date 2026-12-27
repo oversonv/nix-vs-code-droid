@@ -28,9 +28,30 @@ let
   # path (lazy attrset: it is only realised for cross builds) and keeps
   # the cross path substitutable. Do not reintroduce doCheck overrides
   # on this set; upstream's own CI built it this way.
+  # FORK (vscodroid.nixos): use the prebuilt upstream prootTermux store
+  # path instead of rebuilding the Android cross toolchain locally.
+  # callPackage ./cross-compiling/proot-termux.nix on the ubuntu-24.04-arm
+  # runner pulls the full aarch64-unknown-linux-android LLVM/binutils
+  # cross graph, for which neither cache.nixos.org nor the nix-on-droid
+  # cachix carries the (locally patched) derivations -- CI spent >1h
+  # building llvm-17.0.6 from source (runs 52111239126, 52127660919).
+  # The path below is exactly the derivation upstream's cachix already
+  # built and serves, and it is also the literal path the login module
+  # installs from on activation (modules/environment/login/default.nix),
+  # so the bootstrap zip and on-device generations stay consistent.
+  # No derivation is constructed for it: a plain path string in the
+  # closure forces substitution from the public caches.
+  prootTermuxStorePath = {
+    aarch64-linux = "/nix/store/dvf2ck9bkw7yyrlkjk87xz1anaxsgrd6-proot-termux-static-aarch64-unknown-linux-android-unstable-2026-02-20";
+    x86_64-linux = "/nix/store/w7fksni07fhss7hzkyf4knn5171prj88-proot-termux-static-x86_64-unknown-linux-android-unstable-2026-02-20";
+  }.${system};
+
+  prootTermux = builtins.storePath prootTermuxStorePath;
+
   nixDirectory = callPackage ./nix-directory.nix {
     inherit system nativeSystem;
     pkgsStatic = pkgs.pkgsStatic;
+    prootTermux = prootTermux;
   };
   initialPackageInfo = import "${nixDirectory}/nix-support/package-info.nix";
 
@@ -130,7 +151,7 @@ let
   callPackage = pkgs.lib.callPackageWith (
     pkgs // customPkgs // {
       inherit (modules) config;
-      inherit callPackage nixpkgs nixDirectory initialPackageInfo;
+      inherit callPackage nixpkgs nixDirectory initialPackageInfo prootTermux;
       targetSystem = system;
     }
   );
@@ -143,7 +164,8 @@ let
       seededTop = pkgs.lib.concatStringsSep " " (map (p: "${p}") seededPackages);
     };
     bootstrapZip = callPackage ./bootstrap-zip.nix { };
-    prootTermux = callPackage ./cross-compiling/proot-termux.nix { };
+    # FORK: prootTermux is the prebuilt store path above, not a local
+    # cross build (see prootTermuxStorePath).
     tallocStatic = callPackage ./cross-compiling/talloc-static.nix { };
   };
 in
