@@ -16,27 +16,21 @@ let
 
   pkgs = import nixpkgs { system = nativeSystem; };
 
-  # Nix and LLVM are bootstrap tools only. Extend the *static* package set
-  # itself so Nix resolves its LLVM dependency through this override. A shallow
-  # attrset replacement leaves the original static LLVM derivation unchanged.
-  pkgsStaticNoChecks = pkgs.pkgsStatic.extend (final: prev: {
-    llvmPackages_17 = prev.llvmPackages_17.extend (llvmFinal: llvmPrev: {
-      # `llvm` is only an alias; Nix depends on the actual `libllvm` derivation.
-      libllvm = llvmPrev.libllvm.overrideAttrs (_: {
-        doCheck = false;
-        doInstallCheck = false;
-      });
-      llvm = llvmFinal.libllvm;
-    });
-    nix = prev.nix.overrideAttrs (_: {
-      doCheck = false;
-      doInstallCheck = false;
-    });
-  });
-
+  # FORK (vscodroid.nixos): the static Nix builder tool must NOT be passed
+  # through overrideAttrs here. Any overrideAttrs changes the derivation
+  # hash, so no substituter (cache.nixos.org / nix-on-droid cachix) has the
+  # result and CI rebuilds Nix + LLVM from source (4274 ninja edges).
+  # On a native build (system == nativeSystem, which is how CI runs on
+  # ubuntu-24.04-arm) we use the prebuilt tarball nix-store instead and
+  # never reference pkgsStatic.nix at all — see useTarballNix in
+  # nix-directory.nix and the conditional bind in bootstrap.nix. Passing
+  # the *unmodified* pkgsStatic therefore costs nothing on the native
+  # path (lazy attrset: it is only realised for cross builds) and keeps
+  # the cross path substitutable. Do not reintroduce doCheck overrides
+  # on this set; upstream's own CI built it this way.
   nixDirectory = callPackage ./nix-directory.nix {
     inherit system nativeSystem;
-    pkgsStatic = pkgsStaticNoChecks;
+    pkgsStatic = pkgs.pkgsStatic;
   };
   initialPackageInfo = import "${nixDirectory}/nix-support/package-info.nix";
 
@@ -144,7 +138,7 @@ let
   customPkgs = {
     bootstrap = callPackage ./bootstrap.nix {
       inherit seededClosure seededSessionInit;
-      pkgsStatic = pkgsStaticNoChecks;
+      pkgsStatic = pkgs.pkgsStatic;
       inherit system nativeSystem;
       seededTop = pkgs.lib.concatStringsSep " " (map (p: "${p}") seededPackages);
     };
