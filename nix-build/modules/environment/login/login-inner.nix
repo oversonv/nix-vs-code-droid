@@ -53,7 +53,11 @@ writeText "login-inner" ''
   fi
 
   ${lib.optionalString config.build.initialBuild ''
-    exec /usr/bin/env bash  # otherwise it'll be a limited bash that came with Nix
+    # FORK (vscodroid.nixos): guard limits this exec to interactive logins
+    # with no arguments, so host spawns with arguments reach the dispatch
+    # below and run the requested command instead of an interactive bash;
+    # an interactive login with no args still gets bash.
+    if [ "$#" -eq 0 ]; then exec /usr/bin/env bash; fi  # otherwise it will be a limited bash that came with Nix
   ''}
 
   usershell="${userShell}"
