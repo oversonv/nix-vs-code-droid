@@ -8,18 +8,23 @@
 , proot
 , pkgsStatic
 , system
+, nativeSystem ? system
 }:
 
 let
   buildRootDirectory = "root-directory";
+  useTarballNix = nativeSystem == system;
+  nixStore = if useTarballNix then "$PKG_NIX/bin/nix-store" else "/static-nix/bin/nix-store";
 
-  prootCommand = lib.concatStringsSep " " [
-    "${proot}/bin/proot"
-    "-b ${pkgsStatic.nix}:/static-nix"
-    "-b /proc:/proc" # needed because tries to access /proc/self/exe
-    "-r ${buildRootDirectory}"
-    "-w /"
-  ];
+  prootCommand = lib.concatStringsSep " " (
+    [ "${proot}/bin/proot" ]
+    ++ lib.optionals (!useTarballNix) [ "-b ${pkgsStatic.nix}:/static-nix" ]
+    ++ [
+      "-b /proc:/proc" # needed because tries to access /proc/self/exe
+      "-r ${buildRootDirectory}"
+      "-w /"
+    ]
+  );
 
   prootTermuxClosure = closureInfo {
     rootPaths = [
@@ -60,9 +65,9 @@ stdenvNoCC.mkDerivation {
       cp --archive "$i" "${buildRootDirectory}$i"
     done
 
-    USER=${config.user.userName} ${prootCommand} "/static-nix/bin/nix-store" --init
-    USER=${config.user.userName} ${prootCommand} "/static-nix/bin/nix-store" --load-db < .reginfo
-    USER=${config.user.userName} ${prootCommand} "/static-nix/bin/nix-store" --load-db < ${prootTermuxClosure}/registration
+    USER=${config.user.userName} ${prootCommand} ${nixStore} --init
+    USER=${config.user.userName} ${prootCommand} ${nixStore} --load-db < .reginfo
+    USER=${config.user.userName} ${prootCommand} ${nixStore} --load-db < ${prootTermuxClosure}/registration
 
     cat > package-info.nix <<EOF
     {

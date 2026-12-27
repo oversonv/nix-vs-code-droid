@@ -35,7 +35,7 @@ let
   });
 
   nixDirectory = callPackage ./nix-directory.nix {
-    inherit system;
+    inherit system nativeSystem;
     pkgsStatic = pkgsStaticNoChecks;
   };
   initialPackageInfo = import "${nixDirectory}/nix-support/package-info.nix";
@@ -145,6 +145,7 @@ let
     bootstrap = callPackage ./bootstrap.nix {
       inherit seededClosure seededSessionInit;
       pkgsStatic = pkgsStaticNoChecks;
+      inherit system nativeSystem;
       seededTop = pkgs.lib.concatStringsSep " " (map (p: "${p}") seededPackages);
     };
     bootstrapZip = callPackage ./bootstrap-zip.nix { };

@@ -3,8 +3,9 @@
 # seeded closure, and UNINTIALISED removal added below. Upstream steps are
 # preserved verbatim (marked UPSTREAM); see nix-build/FORK-NOTES.md.
 
-{ runCommand, nixDirectory, prootTermux, bash, pkgs, config, initialPackageInfo
-, seededClosure, seededSessionInit, seededTop, proot, pkgsStatic, python3 }:
+{ lib, runCommand, nixDirectory, prootTermux, bash, pkgs, config, initialPackageInfo
+, seededClosure, seededSessionInit, seededTop, proot, pkgsStatic, python3
+, system, nativeSystem }:
 
 runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
   mkdir --parents $out/{.l2s,bin,dev/shm,etc,root,tmp,usr/{bin,lib}}
@@ -61,14 +62,14 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
   open(sys.argv[3], "w").write("\n\n".join(out) + "\n\n")
   PYEOF
 
-  # Follow pkgs/nix-directory.nix: run a static nix-store --load-db under
-  # proot rooted at the bootstrap tree (/nix = $out/nix).
+  # Load the seeded store DB with the tarball Nix on native builds; use the
+  # static host Nix only for cross builds. The proot root is $out.
   USER=${config.user.userName} ${proot}/bin/proot \
-    -b ${pkgsStatic.nix}:/static-nix \
+    ${if system == nativeSystem then "" else "-b ${pkgsStatic.nix}:/static-nix"} \
     -b /proc:/proc \
     -r $out \
     -w / \
-    /static-nix/bin/nix-store --load-db < filtered-registration
+    ${if system == nativeSystem then "${initialPackageInfo.nix}/bin/nix-store" else "/static-nix/bin/nix-store"} --load-db < filtered-registration
 
   # Assemble the seeded profile: a plain symlink farm (NOT a nix profile
   # generation; no manifest). First package wins on conflict, mirroring
