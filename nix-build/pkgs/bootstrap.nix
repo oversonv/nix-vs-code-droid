@@ -31,10 +31,6 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
   mv $out/etc/.static.tmp $out/etc/static
 
   # === FORK (vscodroid.nixos): seeded profile ============================
-  # Snapshot the static-tarball store paths first, so DB registration of
-  # the seeded closure can skip paths the tarball already registered.
-  find $out/nix/store -maxdepth 1 -mindepth 1 -printf '/nix/store/%f\n' | sort > preexisting-store-paths
-
   # Copy the realised target closure into the bootstrap store.
   for i in $(< ${seededClosure}/store-paths); do
     if [ ! -e "$out$i" ]; then
@@ -43,34 +39,19 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
   done
   chmod --recursive u+w $out/nix/store
 
-  # Register the seeded closure in the copied nix DB. Registration is
-  # filtered to paths not already present in the static tarball store.
-  # Registration file format is `nix-store --dump-db` text: one record per
-  # path, records separated by a blank line. Parse it as a line stream
-  # (group consecutive non-blank lines) rather than split("\n\n"): any
-  # leading/trailing/doubled blank line would otherwise survive as a
-  # "record" whose first line is empty, and --load-db then fails on an
-  # empty hash (observed in run 52143588931: the empty block was first).
-  # Re-emit each kept
-  # record verbatim, exactly one blank line between records.
-  ${python3}/bin/python3 - preexisting-store-paths ${seededClosure}/registration filtered-registration <<'PYEOF'
-  import sys
-  skip = set(open(sys.argv[1]).read().splitlines())
-  records = []
-  current = []
-  for line in open(sys.argv[2]).read().splitlines():
-      if line.strip() == "":
-          if current:
-              records.append(current)
-              current = []
-      else:
-          current.append(line)
-  if current:
-      records.append(current)
-  out = ["\n".join(rec) for rec in records if rec[0].strip() not in skip]
-  open(sys.argv[3], "w").write("\n\n".join(out) + ("\n\n" if out else ""))
-  PYEOF
-
+  # Register the seeded closure in the copied nix DB.
+  #
+  # Feed closureInfo's registration file to --load-db VERBATIM. Do not
+  # filter or re-emit it: dump-db records are path/hash/size/deriver/
+  # refcount/refs lines terminated by a blank line, and the deriver field
+  # is empty for closureInfo records, so every record contains an
+  # internal blank line. Any blank-line grouping therefore splits
+  # records at the deriver, and a trailing blank line makes --load-db
+  # read an empty path/hash at EOF (run 52143588931: hash wrong length).
+  # Overlaps with paths already registered from the static tarball are
+  # harmless: opLoadDB registers with reregister=true, exactly like
+  # nix-directory.nix loading closureInfo registration upstream.
+  #
   # Load the seeded store DB with the tarball Nix on native builds; use the
   # static host Nix only for cross builds. The proot root is $out.
   USER=${config.user.userName} ${proot}/bin/proot \
@@ -78,7 +59,7 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
     -b /proc:/proc \
     -r $out \
     -w / \
-    ${if system == nativeSystem then "${initialPackageInfo.nix}/bin/nix-store" else "/static-nix/bin/nix-store"} --load-db < filtered-registration
+    ${if system == nativeSystem then "${initialPackageInfo.nix}/bin/nix-store" else "/static-nix/bin/nix-store"} --load-db < ${seededClosure}/registration
 
   # Assemble the seeded profile: a plain symlink farm (NOT a nix profile
   # generation; no manifest). First package wins on conflict, mirroring
