@@ -63,6 +63,32 @@ let
   # modules/environment/login/default.nix stay valid.
   targetPkgs = import nixpkgs { system = system; };
 
+  # FORK (vscodroid.nixos): Node 24 from a second pinned nixpkgs.
+  # nixpkgs-for-bootstrap (nixos-24.05) tops out at nodejs_22, and its
+  # nodejs_22 is 22.2.0: VS Code 1.141.2's server-main.js statically imports
+  # `registerHooks` from `node:module` (added in Node 22.15 / Node 24), so
+  # 22.2.0 dies at module instantiation ("does not provide an export named
+  # 'registerHooks'", observed on device, exit 1). Upstream VS Code 1.141.2
+  # targets Node 24.21.0; nixos-26.05 (rev 505a3d0ea1cf) ships nodejs_24
+  # 24.22.3, same major/ABI 137 and the version the previous bundled
+  # nodejs-lts shipped. Only Node is taken from this pin; its full runtime
+  # closure is seeded alongside the other packages, so its newer glibc
+  # lives in the store next to the 24.05 packages. Do NOT bump
+  # nixpkgs-for-bootstrap itself: the literal proot-termux store paths in
+  # modules/environment/login/default.nix are tied to it.
+  nodePkgs = import (builtins.fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/505a3d0ea1cff0c36bfe65abd7497257969d9071.tar.gz";
+    sha256 = "sha256-e0jogXX42wvpUDI79vi/0GgBs1K/xAJu6daHdp/55ac=";
+  }) { system = system; };
+
+  # FORK: modules must see the same Node as the seeded profile, so the
+  # default environment (modules/environment/path.nix) and a later
+  # nix-on-droid switch do not install the old 22.2.0 into ~/.nix-profile.
+  # Adding only nodejs_24 leaves every other 24.05 derivation untouched.
+  modulePkgs = pkgs.extend (_final: _prev: {
+    nodejs_24 = nodePkgs.nodejs_24;
+  });
+
   seededNixOnDroid = pkgs.callPackage ../nix-on-droid {
     bash = targetPkgs.bashInteractive;
     coreutils = targetPkgs.coreutils;
@@ -77,7 +103,7 @@ let
     targetPkgs.less
     targetPkgs.nix
     targetPkgs.git
-    targetPkgs.nodejs_22
+    nodePkgs.nodejs_24
     targetPkgs.python3
     targetPkgs.ripgrep
     targetPkgs.tmux
@@ -120,7 +146,7 @@ let
       (if url == null then envValue else url);
 
   modules = import ../modules {
-    inherit pkgs;
+    pkgs = modulePkgs;
     targetSystem = system;
 
     isFlake = true;
@@ -130,7 +156,7 @@ let
 
       _module.args = {
         inherit initialPackageInfo;
-        pkgs = pkgs.lib.mkForce pkgs; # to override ./modules/nixpkgs/config.nix
+        pkgs = modulePkgs.lib.mkForce modulePkgs; # to override ./modules/nixpkgs/config.nix
       };
 
       system.stateVersion = "24.05";

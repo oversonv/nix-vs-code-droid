@@ -84,12 +84,18 @@ file:line refers to rev `3264519` above.
 - File: `modules/environment/path.nix` (upstream :66-74)
 - Upstream defaults: `nix-on-droid` (callPackage), `bashInteractive`,
   `cacert`, `coreutils`, `less`, `config.nix.package` (nix).
-- Fork adds: `pkgs.git`, `pkgs.nodejs_22`, `pkgs.python3`, `pkgs.ripgrep`,
+- Fork adds: `pkgs.git`, `pkgs.nodejs_24`, `pkgs.python3`, `pkgs.ripgrep`,
   `pkgs.tmux`, `pkgs.gnumake`, `pkgs.openssh`.
-- Node.js comes from the Nix profile (`nodejs_22` from the pinned nixpkgs-for-bootstrap, matching the native
-  addon ABI major the CI marker declares); there is no bundled
-  `libnode.so` in the APK. The editor server is spawned through the Nix
-  profile tools; see `Environment.getNodePath`.
+- Node.js comes from the Nix profile: `nodejs_24` 24.22.3, injected into the
+  module `pkgs` set by `pkgs/default.nix` (`modulePkgs`) from a second pinned
+  nixpkgs (nixos-26.05 rev `505a3d0ea1cf`) because pinned
+  nixpkgs-for-bootstrap only has nodejs_22 22.2.0, which dies on VS Code
+  1.141.2's `import { registerHooks } from "node:module"` (`registerHooks`
+  landed in Node 22.15 / Node 24; upstream 1.141.2 targets Node 24.21.0).
+  Only Node is taken from that pin; its closure is seeded whole and the
+  native-addon CI marker declares 24.22.3 (same major/ABI 137). There is no
+  bundled `libnode.so` in the APK. The editor server is spawned through the
+  Nix profile tools; see `Environment.getNodePath`.
 - The same list is mirrored for the seeded profile in `pkgs/default.nix`
   (`seededPackages`, deviation 6). Keep the two lists in sync when rebasing.
 - Substituters unchanged (`modules/environment/nix.nix:154-163`:

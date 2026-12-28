@@ -152,15 +152,17 @@ jobs:
       # profile on device ($filesDir/usr/seeded-profile/bin/node). The addon
       # build still needs a version to pair its headers against, and
       # scripts/build-native-addons.sh compares majors only, reading this
-      # marker first, so this declares major 22 -- the major the Nix profile
-      # provides (nodejs_22 from pinned nixpkgs-for-bootstrap, which has no
-      # nodejs_24). 22.24.0 matches that script's pinned headers.
+      # marker first, so this declares major 24 -- the major the Nix profile
+      # provides (nodejs_24 24.22.3 from the nixos-26.05 import in
+      # nix-build/pkgs/default.nix). 24.22.3 matches that script's pinned
+      # headers; Node 22.2.0 lacked module.registerHooks and crashed
+      # server-main at import.
       - name: Record Nix Node version for addon pairing
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          printf '22.24.0\n' > android/app/src/main/jniLibs/arm64-v8a/.libnode-version
+          printf '24.22.3\n' > android/app/src/main/jniLibs/arm64-v8a/.libnode-version
 
-      # The server runs inside proot under the Nix glibc Node 22, so its
+      # The server runs inside proot under the Nix glibc Node 24, so its
       # addons must be glibc aarch64-linux-gnu, not Bionic: cross-compile
       # with the distro gcc on this x86_64 runner. (The NDK above is still
       # installed for the Gradle/JNI build; the addon step no longer uses

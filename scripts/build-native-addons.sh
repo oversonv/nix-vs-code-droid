@@ -4,8 +4,8 @@ set -euo pipefail
 # Cross-compiles the native addons the VS Code server needs into ARM64 .node
 # files for the Node that actually loads them on device.
 #
-# That Node is the Nix-provided glibc Node 22 (nodejs_22 in the seeded
-# profile, NODE_MODULE_VERSION 127) running inside proot, so the DEFAULT
+# That Node is the Nix-provided glibc Node 24 (nodejs_24 in the seeded
+# profile, NODE_MODULE_VERSION 137) running inside proot, so the DEFAULT
 # target is glibc aarch64-linux-gnu: DT_NEEDED libc.so.6 and friends, which
 # glibc ld.so can dlopen. The previous default, Bionic aarch64-linux-android
 # via the NDK, produced libc.so/libm.so ELFs that glibc ld.so refuses --
@@ -19,9 +19,10 @@ set -euo pipefail
 #   NATIVE_ADDONS_TARGET=auto     # gnu if a linux-gnu cross compiler is
 #                                 # present, else android if an NDK is
 #
-# The Microsoft-published builds of these addons are already glibc, but for
-# the wrong Node major (VS Code 1.141.2 targets Node 24): they are replaced
-# here by recompiling the SAME versions against Node 22 headers. Three
+# The Microsoft-published builds of these addons are already glibc for the
+# right Node major (VS Code 1.141.2 targets Node 24), but are replaced here
+# by recompiling the SAME versions against the pinned Node 24 headers, so
+# every addon passes this script's own soname/alignment checks. Three
 # addons are recompiled this way; @vscode/spdlog is replaced by a JavaScript
 # implementation instead, for the reason given at its stage at the bottom.
 # One more, zeromq, is built for an extension users install rather than for
@@ -66,18 +67,19 @@ OUTPUT_ROOT="${OUTPUT_ROOT:-$ROOT_DIR/android/app/src/main/assets/vscode-reh}"
 # ZEROMQ_PREBUILD in Environment.kt, relative to filesDir.
 ZEROMQ_OUTPUT="${ZEROMQ_OUTPUT:-$ROOT_DIR/android/app/src/main/assets/usr/lib/node-addons/zeromq}"
 
-# FORK (vscodroid.nixos): the editor server now runs the Nix-provided
-# Node (nodejs_22 from the pinned nixpkgs-for-bootstrap, which has no
-# nodejs_24), so addons are built for major 22. NODE_MODULE_VERSION moves
-# with the major, and a different one gets every addon here rejected at
-# load with no useful message: terminals stop working and the log says
-# only that a module could not be loaded. The check at the end compares
-# the major of these headers with the runtime marker (.libnode-version
-# written by CI), so those two cannot drift apart silently; nothing
-# here reads remote/.npmrc. NOTE: upstream VS Code 1.141.2 declares
-# target 24.21.0 -- running its server on Node 22 is a deliberate fork
-# deviation forced by the 24.05 pin; verify on device.
-NODE_VERSION="${NODE_VERSION:-22.24.0}"
+# FORK (vscodroid.nixos): the editor server runs the Nix-provided Node 24
+# (nodejs_24 24.22.3 from the pinned nixos-26.05 import in
+# nix-build/pkgs/default.nix; Node 22.2.0 from nixpkgs-for-bootstrap lacked
+# module.registerHooks and server-main.js failed to instantiate on device),
+# so addons are built for major 24. NODE_MODULE_VERSION moves with the
+# major, and a different one gets every addon here rejected at load with no
+# useful message: terminals stop working and the log says only that a
+# module could not be loaded. The check at the end compares the major of
+# these headers with the runtime marker (.libnode-version written by CI),
+# so those two cannot drift apart silently; nothing here reads
+# remote/.npmrc. VS Code 1.141.2 declares target 24.21.0; 24.22.3 is the
+# same major (ABI 137) and the version the previous bundled nodejs-lts used.
+NODE_VERSION="${NODE_VERSION:-24.22.3}"
 
 # What node-v$NODE_VERSION-headers.tar.gz must hash to, for the version on the
 # line above; move the two together. Recorded here rather than read from
@@ -91,7 +93,7 @@ NODE_VERSION="${NODE_VERSION:-22.24.0}"
 # all it does is stop changing afterwards. SHASUMS256.txt is still read below,
 # only to say whether a mismatch is a bad download or a pin left behind by a
 # version bump.
-NODE_HEADERS_SHA256="f4a0e9f27df462f6a72eadc685fc5088fe2824191cdc8a370e1c24c3144a8e12"
+NODE_HEADERS_SHA256="bc93bde109befc916a62348caae708a48f9550150d786398fea2d773607c18da"
 
 # Which libc the addons are built for. Resolved in the toolchain section
 # below; declared here so every later stage reads one name.
@@ -333,8 +335,8 @@ fi
 # runtime, and the missing-binary branch was a warning - so this one fails
 # closed and reads the version marker (.libnode-version) CI writes into
 # jniLibs; in the Nix build that marker declares the major of the Nix Node
-# that will load these addons in proot (22.24.0 stands in for the seeded
-# profile's nodejs_22, 22.2.0 -- same major, same NODE_MODULE_VERSION 127).
+# that will load these addons in proot (24.22.3 matches the seeded
+# profile's nodejs_24 24.22.3 -- same major, same NODE_MODULE_VERSION 137).
 # The comparison is major-only on
 # purpose: NODE_MODULE_VERSION, which is what actually breaks addon loading,
 # moves with the major, and a full-triple match would fail builds over a
@@ -637,8 +639,8 @@ verify() {
         if [ "$worst_dec" -eq 0 ] || [ "$a" -lt "$worst_dec" ]; then worst_dec=$a; fi
     done
     if [ -z "$worst_raw" ] || [ "$worst_dec" -lt 16384 ]; then
-        echo "  ERROR: $name LOAD alignment is ${worst_raw:-none} (min $worst_dec);" \
-             "PAGE_SIZE_FLAGS must give 16 KB" >&2
+        echo "  ERROR: $name LOAD alignment min is $worst_dec bytes;" \
+             "PAGE_SIZE_FLAGS must give 16384" >&2
         return 1
     fi
     worst=$worst_dec
@@ -722,9 +724,10 @@ check_pair @parcel/watcher "$WATCHER_VERSION" "$OUTPUT_ROOT/node_modules/@parcel
 # @vscode/sqlite3: the workbench's storage engine, and what the Copilot CLI
 # session store opens through the embedder. Recompiled here (not replaced by
 # a published prebuild) because the published linux-arm64 glibc build is
-# built for the Node major VS Code 1.141.2 declares (24), and a Node 24
-# NODE_MODULE_VERSION addon is rejected by the Nix Node 22 that loads it --
-# at server-main startup this one is imported statically, so a load failure
+# built for the Node major VS Code 1.141.2 declares (24), the same major
+# the seeded Nix Node 24 loads it with; rebuilt here anyway to keep the
+# glibc soname/alignment checks in verify() covering it -- at server-main
+# startup this one is imported statically, so a load failure
 # here is the reported "server never starts", not a degraded feature. On the
 # gnu target it links the Nix profile's glibc/libstdc++ family with
 # -static-libstdc++ (see ADDON_LINK_FLAGS), so Copilot's old
@@ -782,12 +785,10 @@ check_pair @vscode/sqlite3 "$SQLITE_VERSION" \
 
 # zeromq: the messaging addon the Jupyter extension carries, built for an
 # extension this app does not bundle. ms-toolsai.jupyter from Open VSX ships
-# zeromq 6.0.0-beta.16 with prebuilds for glibc and musl only, built for the
-# Node major upstream targets (24) -- not the Nix Node 22 that loads it here,
-# whose NODE_MODULE_VERSION (127) rejects them. (Under the old Bionic build
-# process.platform was also "android", so its loader found no prebuild at
-# all; under the Nix Node it finds glibc ones and they still ABI-reject.)
-# Without a matching addon the extension falls back to starting a Jupyter
+# zeromq 6.0.0-beta.16 with prebuilds for glibc and musl, built for the Node
+# major upstream targets (24), same major as the seeded Nix Node 24; built
+# here anyway to keep the version/ABI in one place. Without a matching addon
+# the extension falls back to starting a Jupyter
 # server, which asks to pip install jupyter and notebook -- builds that
 # cannot run here, started by console scripts that cannot exec from
 # filesDir. With this addon loaded the extension talks to an ipykernel

@@ -72,11 +72,13 @@ in
         pkgs.coreutils
         pkgs.less # since nix tools really want a pager available, #27
         config.nix.package
-        # FORK (vscodroid.nixos): extended defaults (nodejs_22: editor server
-        # runs Nix Node; pinned nixpkgs-for-bootstrap tops out at
-        # nodejs_22, and native addons must be built for this major)
+        # FORK (vscodroid.nixos): extended defaults. nodejs_24 is injected
+        # into this pkgs set by pkgs/default.nix from a second nixpkgs pin
+        # (nixos-26.05, 24.22.3): the editor server needs Node >= 22.15 for
+        # node:module's registerHooks and upstream VS Code 1.141.2 targets
+        # Node 24.21.0; nixpkgs-for-bootstrap only has 22.2.0.
         pkgs.git
-        pkgs.nodejs_22
+        pkgs.nodejs_24
         pkgs.python3
         pkgs.ripgrep
         pkgs.tmux
