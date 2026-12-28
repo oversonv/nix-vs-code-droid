@@ -705,18 +705,20 @@ object Environment {
     /**
      * The shell to name in the terminal profile.
      *
-     * Fallback chain: the Nix bootstrap's `usr/bin/login` when installed
-     * (`#!/system/bin/sh` script entering proot, sourcing the seeded
-     * profile or the real `~/.nix-profile`), then the profile `bash`
-     * ([getBashProfilePath]), then `/system/bin/sh`. The `login` basename
-     * matches no ptyHost shell-integration case, so integration stays off
-     * for Nix terminals; a profile `bash` basename does match.
+     * This is spawned BY the editor server, which already runs inside
+     * proot (host spawns enter through `usr/bin/login`). Naming `login`
+     * here would re-enter proot from inside itself: the inner proot
+     * cannot PTRACE_TRACEME an already-traced child, so terminals die.
+     * Name the profile bash instead: it executes directly in the guest,
+     * its basename `bash` keeps ptyHost shell integration, and the
+     * seeded/real profile PATH is already in the server environment.
+     * Falls back to `/system/bin/sh` when no profile bash is on disk.
+     *
+     * `usr/bin/login` remains the HOST-side entry (see
+     * [getHostToolCommand]) for processes the app spawns itself.
      */
-    fun getTerminalShellPath(context: Context): String {
-        val login = File(context.filesDir, "usr/bin/login")
-        if (login.isFile) return login.absolutePath
-        return getBashProfilePath(context)
-    }
+    fun getTerminalShellPath(context: Context): String =
+        getBashProfilePath(context)
 
     /**
      * The profile-bash path for the legacy `bash` terminal profile.

@@ -1,18 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cross-compiles the native addons the VS Code server needs into Bionic ARM64
-# .node files. Every build (ours or Microsoft's) ships these compiled against
-# glibc, and Android's loader cannot open them, so each one has to be replaced.
-# Three are recompiled here; @vscode/spdlog is replaced by a JavaScript
-# implementation instead, for the reason given at its stage at the bottom. One
-# more, zeromq, is built for an extension users install rather than for the
-# server tree; its stage says why it lives here anyway.
+# Cross-compiles the native addons the VS Code server needs into ARM64 .node
+# files for the Node that actually loads them on device.
 #
-# Compiles by invoking NDK clang directly rather than going through node-gyp.
-# node-gyp's generator injects host-specific flags (on macOS, -arch) that NDK
-# clang rejects, and these addons are small enough that listing their sources
-# costs less than fighting the generator.
+# That Node is the Nix-provided glibc Node 22 (nodejs_22 in the seeded
+# profile, NODE_MODULE_VERSION 127) running inside proot, so the DEFAULT
+# target is glibc aarch64-linux-gnu: DT_NEEDED libc.so.6 and friends, which
+# glibc ld.so can dlopen. The previous default, Bionic aarch64-linux-android
+# via the NDK, produced libc.so/libm.so ELFs that glibc ld.so refuses --
+# every addon here then failed to load (sqlite3 at server-main startup,
+# node-pty taking the terminals with it, watcher dead, zeromq gone). Bionic
+# remains available as an explicit legacy opt-in only:
+#
+#   NATIVE_ADDONS_TARGET=gnu      # glibc aarch64-linux-gnu (the default when
+#                                 # an aarch64-linux-gnu-g++ is on PATH)
+#   NATIVE_ADDONS_TARGET=android  # Bionic via NDK clang (explicit opt-in)
+#   NATIVE_ADDONS_TARGET=auto     # gnu if a linux-gnu cross compiler is
+#                                 # present, else android if an NDK is
+#
+# The Microsoft-published builds of these addons are already glibc, but for
+# the wrong Node major (VS Code 1.141.2 targets Node 24): they are replaced
+# here by recompiling the SAME versions against Node 22 headers. Three
+# addons are recompiled this way; @vscode/spdlog is replaced by a JavaScript
+# implementation instead, for the reason given at its stage at the bottom.
+# One more, zeromq, is built for an extension users install rather than for
+# the server tree; its stage says why it lives here anyway.
+#
+# Compiles by invoking the cross compiler directly rather than going through
+# node-gyp. node-gyp's generator injects host-specific flags (on macOS,
+# -arch) that a cross clang/gcc rejects, and these addons are small enough
+# that listing their sources costs less than fighting the generator.
 #
 #   ./scripts/build-native-addons.sh              # into assets/vscode-reh
 #   OUTPUT_ROOT=/path/to/tree ./scripts/build-native-addons.sh
@@ -21,8 +39,21 @@ set -euo pipefail
 # OUTPUT_ROOT moves the server addons only; zeromq still goes into this
 # checkout's assets/usr/lib/node-addons/zeromq unless ZEROMQ_OUTPUT moves it too.
 #
-# Prerequisites: Android NDK r27+ (ANDROID_NDK_HOME, or the Android Studio SDK),
-# and CMake (on PATH, or under the Android SDK's cmake/) for libzmq.
+# Prerequisites for the gnu target: gcc-aarch64-linux-gnu /
+# g++-aarch64-linux-gnu on PATH (apt-get install gcc-aarch64-linux-gnu
+# g++-aarch64-linux-gnu), or single-program overrides NATIVE_ADDONS_CC /
+# NATIVE_ADDONS_CXX (and NATIVE_ADDONS_STRIP / NATIVE_ADDONS_READELF). For
+# the android target: Android NDK r27+ (ANDROID_NDK_HOME, or the Android
+# Studio SDK). Either way CMake (on PATH, or under the Android SDK's
+# cmake/) is needed for libzmq.
+#
+# Why not Nix's pkgsCross gcc? The vendored nix-build/ flake is a fork of
+# nix-on-droid aimed at bootstrapping, not a general cross toolchain pin;
+# depending on it from a shell script would couple every local addon build
+# to a Nix evaluation, and the apt cross gcc is the toolchain whose glibc
+# sysroot matches the sonames verify() below asserts. Nix remains the right
+# tool for the runtime on device; the addons only need its ABI, which the
+# pinned Node headers already describe.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -62,65 +93,153 @@ NODE_VERSION="${NODE_VERSION:-22.24.0}"
 # version bump.
 NODE_HEADERS_SHA256="f4a0e9f27df462f6a72eadc685fc5088fe2824191cdc8a370e1c24c3144a8e12"
 
-TARGET=aarch64-linux-android
-# One level above the app's minSdk, which is 29, and on purpose: libc++'s headers
-# pick the timed wait from this number, and at 29 they pick the wall clock for
-# every release (see cond-clockwait.c). The one call that costs on Android 10 is
-# wrapped there, and verify() refuses any other name Bionic gained after
-# $MIN_API, which is the check the compiler made when the two levels were equal.
-API=30
-MIN_API=29
+# Which libc the addons are built for. Resolved in the toolchain section
+# below; declared here so every later stage reads one name.
+#   gnu     -> TARGET=aarch64-linux-gnu, glibc sonames, Nix Node loads them
+#   android -> TARGET=aarch64-linux-android$API, Bionic (legacy opt-in)
+TARGET_KIND="${NATIVE_ADDONS_TARGET:-auto}"
 
-# Android 16 requires 16 KB-aligned segments. NDK r28+ defaults to this and r27
-# does not, so passing it explicitly is what makes the result independent of
-# whichever NDK happens to be installed. The verify step below fails the build
-# rather than trusting the default.
+# Android-only knobs, set on the android path below and left empty there
+# never: API is one level above the app's minSdk, which is 29, and on
+# purpose: libc++'s headers pick the timed wait from this number, and at 29
+# they pick the wall clock for every release (see cond-clockwait.c). The one
+# call that costs on Android 10 is wrapped there, and the android verify()
+# refuses any other name Bionic gained after $MIN_API, which is the check
+# the compiler made when the two levels were equal. On the gnu path both are
+# unused: glibc provides pthread_cond_clockwait since 2.30.
+API=
+MIN_API=
+
+# 16 KB-aligned segments, kept on BOTH targets. It began as an Android 16
+# requirement (NDK r28+ defaults to it, r27 does not, so passing it made the
+# result independent of the installed NDK). On the gnu path it is no longer
+# an Android-loader requirement -- these files are dlopen'ed by glibc ld.so
+# inside proot, which is content with the kernel page size -- but it stays:
+# GNU ld accepts max-page-size=16384 for aarch64, the alignment is harmless
+# to a 4 KB or 16 KB kernel, and verify-android-elf.py's --tree sweep that
+# checks the packaged server tree still asks 16 KB of every aarch64 ELF in
+# it, .node files included. Dropping it here would fail that sweep for a
+# cosmetic reason. verify() below asserts it on both paths.
 PAGE_SIZE_FLAGS=(-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
 
-# Every addon here links libc++ statically (-static-libstdc++) into a process
-# that already holds a second copy: libnode.so's, through libc++_shared.so.
-# The loader binds an addon's weak and undefined symbols to the first
-# definition in the process, so without -Bsymbolic one object can be built by
-# the addon's code and destroyed by libnode's. @parcel/watcher's std::regex
-# was: free() aborted with "Pointer tag ... was truncated", the file watcher
-# died on every unsubscribe that carried a glob, and after five restarts file
-# watching stayed off until the server restarted. verify() fails the build if
-# any libc++ symbol is left to the loader.
+# Every addon here links the C++ runtime statically (-static-libstdc++) and
+# binds its own global symbols locally (-Wl,-Bsymbolic), on both targets.
+# -static-libstdc++ is a GCC/clang driver flag on glibc toolchains too, and
+# the cross sysroot ships the static archive, so keeping it means the addon
+# carries no DT_NEEDED for any libstdc++ and cannot skew against the
+# libstdc++.so.6 the Nix profile provides. -Bsymbolic is the reason it must
+# stay beside it: the loader binds an addon's weak and undefined symbols to
+# the first definition in the process, which already holds another copy of
+# the C++ runtime (libc++_shared.so via libnode.so on Android; the Nix
+# libstdc++.so.6 under glibc), so without -Bsymbolic one object can be built
+# by the addon's code and destroyed by the runtime's. @parcel/watcher's
+# std::regex was: free() aborted with "Pointer tag ... was truncated", the
+# file watcher died on every unsubscribe that carried a glob, and after
+# five restarts file watching stayed off until the server restarted.
+# verify() fails the build if a runtime symbol is left to the loader (the
+# Bionic __ndk1 names on the android path, any unexpected DT_NEEDED on gnu).
 ADDON_LINK_FLAGS=(-static-libstdc++ -Wl,-Bsymbolic)
 
-echo "=== Building native addons for Android ARM64 (Bionic) ==="
+echo "=== Building native addons for ARM64 (target: ${NATIVE_ADDONS_TARGET:-auto}) ==="
 
 # --- Toolchain -------------------------------------------------------------
+
+# --- target selection --------------------------------------------------------
+#
+# auto: gnu when an aarch64-linux-gnu-g++ is on PATH (the CI runner after its
+# apt step, any Debian/Ubuntu dev box), else android when an NDK is findable.
+# Explicit NATIVE_ADDONS_TARGET=gnu|android always wins; anything else is an
+# error rather than a guess, because the two targets' ELFs are mutually
+# unloadable and a silent fallback is the original bug.
+ndk_dir() {
+    if [ -n "${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" ]; then
+        echo "${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}"
+    elif [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+        ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | sort -V | tail -1
+    elif [ -d "$HOME/Library/Android/sdk/ndk" ]; then
+        ls -d "$HOME/Library/Android/sdk/ndk/"* 2>/dev/null | sort -V | tail -1
+    fi
+}
+
+if [ "$TARGET_KIND" = auto ]; then
+    if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 \
+        || [ -n "${NATIVE_ADDONS_CXX:-}" ] || [ -n "${NATIVE_ADDONS_CC:-}" ]; then
+        TARGET_KIND=gnu
+    elif [ -n "$(ndk_dir)" ]; then
+        echo "  WARNING: no aarch64-linux-gnu cross compiler found; falling back" >&2
+        echo "           to the legacy Bionic (android) target. Install" >&2
+        echo "           gcc-aarch64-linux-gnu/g++-aarch64-linux-gnu for the" >&2
+        echo "           glibc addons the Nix Node actually loads." >&2
+        TARGET_KIND=android
+    else
+        echo "ERROR: no aarch64-linux-gnu-g++ on PATH and no Android NDK found." >&2
+        echo "  Install the glibc cross toolchain:" >&2
+        echo "    apt-get install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu" >&2
+        echo "  or set NATIVE_ADDONS_TARGET=android with ANDROID_NDK_HOME." >&2
+        exit 1
+    fi
+fi
 
 # ANDROID_NDK_ROOT as well, the way build-glibc-shim.sh, build-exec-trampoline.sh
 # and build-claude-shim.sh take it and setup.sh accepts it: one variable honoured
 # there and not here built the addons with a different NDK from the shims, or
 # failed here after every download setup.sh had let through.
-if [ -n "${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" ]; then
-    NDK_DIR="${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}"
-elif [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
-    NDK_DIR="$(ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | sort -V | tail -1)"
-elif [ -d "$HOME/Library/Android/sdk/ndk" ]; then
-    NDK_DIR="$(ls -d "$HOME/Library/Android/sdk/ndk/"* 2>/dev/null | sort -V | tail -1)"
+NDK_DIR=""
+if [ "$TARGET_KIND" = gnu ]; then
+    TARGET=aarch64-linux-gnu
+    CC="${NATIVE_ADDONS_CC:-${CC:-aarch64-linux-gnu-gcc}}"
+    CXX="${NATIVE_ADDONS_CXX:-${CXX:-aarch64-linux-gnu-g++}}"
+    STRIP="${NATIVE_ADDONS_STRIP:-aarch64-linux-gnu-strip}"
+    READELF="${NATIVE_ADDONS_READELF:-aarch64-linux-gnu-readelf}"
+    # The host binutils strip/readelf are multi-target on Debian/Ubuntu and
+    # read aarch64 objects fine; the prefixed names are preferred (they are
+    # what gcc-aarch64-linux-gnu installs) but not required.
+    command -v "$STRIP" >/dev/null 2>&1 || STRIP=strip
+    command -v "$READELF" >/dev/null 2>&1 || READELF=readelf
+    [ -n "$(command -v "$CC" 2>/dev/null || true)" ] || [ -x "$CC" ] || {
+        echo "ERROR: glibc cross C compiler not found: $CC" >&2
+        echo "  apt-get install gcc-aarch64-linux-gnu, or set NATIVE_ADDONS_CC." >&2
+        exit 1
+    }
+    [ -n "$(command -v "$CXX" 2>/dev/null || true)" ] || [ -x "$CXX" ] || {
+        echo "ERROR: glibc cross C++ compiler not found: $CXX" >&2
+        echo "  apt-get install g++-aarch64-linux-gnu, or set NATIVE_ADDONS_CXX." >&2
+        echo "  (NATIVE_ADDONS_TARGET=android builds the legacy Bionic addons.)" >&2
+        exit 1
+    }
+    command -v "$STRIP" >/dev/null 2>&1 || [ -x "$STRIP" ] || {
+        echo "ERROR: strip not found ($STRIP)" >&2; exit 1;
+    }
+    command -v "$READELF" >/dev/null 2>&1 || [ -x "$READELF" ] || {
+        echo "ERROR: readelf not found ($READELF)" >&2; exit 1;
+    }
+elif [ "$TARGET_KIND" = android ]; then
+    TARGET=aarch64-linux-android
+    API=30
+    MIN_API=29
+    NDK_DIR="$(ndk_dir)"
+    [ -n "$NDK_DIR" ] || {
+        echo "ERROR: Cannot find Android NDK. Set ANDROID_NDK_HOME." >&2; exit 1;
+    }
+    [ -d "$NDK_DIR" ] || { echo "ERROR: NDK not at $NDK_DIR" >&2; exit 1; }
+
+    HOST_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+    TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/$HOST_TAG"
+    # Google ships no darwin-arm64 or linux-aarch64 host toolchain; on Apple
+    # Silicon the x86_64 one runs under Rosetta.
+    [ -d "$TOOLCHAIN" ] || TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/darwin-x86_64"
+    [ -d "$TOOLCHAIN" ] || TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
+    [ -d "$TOOLCHAIN" ] || { echo "ERROR: no NDK host toolchain in $NDK_DIR" >&2; exit 1; }
+
+    CXX="$TOOLCHAIN/bin/$TARGET$API-clang++"
+    CC="$TOOLCHAIN/bin/$TARGET$API-clang"
+    STRIP="$TOOLCHAIN/bin/llvm-strip"
+    READELF="$TOOLCHAIN/bin/llvm-readelf"
+    [ -x "$CXX" ] || { echo "ERROR: $CXX not found" >&2; exit 1; }
 else
-    echo "ERROR: Cannot find Android NDK. Set ANDROID_NDK_HOME." >&2
+    echo "ERROR: unknown NATIVE_ADDONS_TARGET='$TARGET_KIND' (want gnu, android or auto)" >&2
     exit 1
 fi
-[ -d "$NDK_DIR" ] || { echo "ERROR: NDK not at $NDK_DIR" >&2; exit 1; }
-
-HOST_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
-TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/$HOST_TAG"
-# Google ships no darwin-arm64 or linux-aarch64 host toolchain; on Apple Silicon
-# the x86_64 one runs under Rosetta.
-[ -d "$TOOLCHAIN" ] || TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/darwin-x86_64"
-[ -d "$TOOLCHAIN" ] || TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
-[ -d "$TOOLCHAIN" ] || { echo "ERROR: no NDK host toolchain in $NDK_DIR" >&2; exit 1; }
-
-CXX="$TOOLCHAIN/bin/$TARGET$API-clang++"
-CC="$TOOLCHAIN/bin/$TARGET$API-clang"
-STRIP="$TOOLCHAIN/bin/llvm-strip"
-READELF="$TOOLCHAIN/bin/llvm-readelf"
-[ -x "$CXX" ] || { echo "ERROR: $CXX not found" >&2; exit 1; }
 
 # libzmq is the one dependency here with a CMake build. The runner has cmake on
 # PATH; an Android Studio install often has it only inside the SDK.
@@ -137,8 +256,12 @@ fi
     exit 1
 }
 
-echo "  NDK    : $NDK_DIR"
-echo "  target : $TARGET$API"
+if [ "$TARGET_KIND" = android ]; then
+    echo "  NDK    : $NDK_DIR"
+    echo "  target : $TARGET$API (Bionic, legacy)"
+else
+    echo "  target : $TARGET (glibc, for the Nix Node in proot)"
+fi
 echo "  node   : v$NODE_VERSION headers"
 echo "  output : $OUTPUT_ROOT"
 echo "  zeromq : $ZEROMQ_OUTPUT"
@@ -208,8 +331,11 @@ fi
 # against the runtime actually shipped; this is that check. An earlier form of
 # it never ran in CI at all - both workflows built addons before fetching the
 # runtime, and the missing-binary branch was a warning - so this one fails
-# closed and reads the version marker download-node.sh writes next to the
-# binary (the binary itself is gitignored). The comparison is major-only on
+# closed and reads the version marker (.libnode-version) CI writes into
+# jniLibs; in the Nix build that marker declares the major of the Nix Node
+# that will load these addons in proot (22.24.0 stands in for the seeded
+# profile's nodejs_22, 22.2.0 -- same major, same NODE_MODULE_VERSION 127).
+# The comparison is major-only on
 # purpose: NODE_MODULE_VERSION, which is what actually breaks addon loading,
 # moves with the major, and a full-triple match would fail builds over a
 # harmless patch bump.
@@ -224,9 +350,10 @@ elif [ -f "$JNILIBS/libnode.so" ]; then
         | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 | tr -d v || true)
 fi
 if [ -z "$runtime_version" ]; then
-    echo "ERROR: no bundled Node runtime to pair against ($JNILIBS)." >&2
-    echo "  Run scripts/download-node.sh first - these addons must be built" >&2
-    echo "  against the headers of the runtime that will load them." >&2
+    echo "ERROR: no Node runtime version to pair against ($JNILIBS)." >&2
+    echo "  CI writes .libnode-version there (see build-nix-full.yml); locally" >&2
+    echo "  run scripts/download-node.sh. These addons must be built against" >&2
+    echo "  the headers of the runtime that will load them." >&2
     exit 1
 fi
 if [ "${runtime_version%%.*}" != "${NODE_VERSION%%.*}" ]; then
@@ -380,43 +507,142 @@ compile() {
     "$STRIP" "$out"
 }
 
-# verify <out.node>: a glibc dependency, a 4 KB segment or a libc++ symbol left
-# to the loader must fail the build, not surface later as a dlopen error or an
-# abort on a user's device.
+# verify <out.node>: the ELF must be loadable by the runtime named by
+# TARGET_KIND, or fail the build here rather than surface as a dlopen error
+# or an abort on a user's device. The two targets assert opposite things
+# about DT_NEEDED, which is the whole point of the split:
+#
+#   android (legacy): verify-android-elf.py -- every DT_NEEDED resolvable by
+#     Bionic/bundled names, 16 KB LOAD alignment, no foreign PT_INTERP --
+#     plus no __ndk1 libc++ symbol left to the loader and no strong
+#     reference to a Bionic symbol gained after $MIN_API.
+#   gnu (default): the INVERSE. verify-android-elf.py refuses glibc, and
+#     glibc is exactly what these files must now be. Assert instead:
+#       * e_machine is AArch64;
+#       * DT_NEEDED is a non-empty subset of the sonames the Nix glibc
+#         profile provides, and includes libc.so.6 -- a .node with no
+#         libc.so.6 came out of a -nostdlib or Bionic/musl accident;
+#       * no Bionic soname (libc.so, libm.so, ...) anywhere in DT_NEEDED;
+#       * no __ndk1 symbol (Bionic libc++ contamination -- with
+#         -static-libstdc++ a gnu addon has no business naming it) and no
+#         Bionic-versioned UND symbol (@LIBC_Q/@LIBC_R/...);
+#       * no PT_INTERP: a .node is dlopen'ed, never exec'ed; an INTERP
+#         would mean an executable for some other loader;
+#       * LOAD segments aligned to at least 16 KB (PAGE_SIZE_FLAGS; see
+#         its comment for why this survives the move to glibc).
+#     Deliberately NOT asserted: a GLIBC_ symbol-version ceiling. The Nix
+#     profile's glibc is newer than the runner's cross sysroot glibc in
+#     every configuration CI builds today, and a ceiling would have to move
+#     with both pins; DT_NEEDED + symbol-set checks catch the failure that
+#     actually bites (wrong loader family), a version ceiling would mostly
+#     catch version bumps. Flagged as a residual risk in the report.
 verify() {
     local out=$1 name=$2
 
-    # Shared with download-node.sh rather than reimplemented against the NDK's
-    # readelf: an addon and the runtime that loads it have to agree about what
-    # "loads on Android" means, and two copies of that judgement drift.
-    python3 "$SCRIPT_DIR/verify-android-elf.py" "$out" || return 1
+    if [ "$TARGET_KIND" = android ]; then
+        # Shared with download-node.sh rather than reimplemented against the
+        # NDK's readelf: an addon and the runtime that loads it have to agree
+        # about what "loads on Android" means, and two copies drift.
+        python3 "$SCRIPT_DIR/verify-android-elf.py" "$out" || return 1
 
-    # A relocation that names a libc++ symbol is one the loader will bind to
-    # whichever copy it finds first (see ADDON_LINK_FLAGS). The output is read
-    # in full before counting: grep -q would close the pipe early and, under
-    # pipefail, report a match as the pipeline's failure.
-    local relocs loose
-    relocs=$("$READELF" -rW "$out") || return 1
-    loose=$(printf '%s\n' "$relocs" | grep -c '__ndk1' || true)
-    if [ "$loose" -ne 0 ]; then
-        echo "  ERROR: $name leaves $loose libc++ symbols to the dynamic loader;" \
-            "it must link with ADDON_LINK_FLAGS" >&2
+        # A relocation that names a libc++ symbol is one the loader will bind
+        # to whichever copy it finds first (see ADDON_LINK_FLAGS). The output
+        # is read in full before counting: grep -q would close the pipe early
+        # and, under pipefail, report a match as the pipeline's failure.
+        local relocs loose
+        relocs=$("$READELF" -rW "$out") || return 1
+        loose=$(printf '%s\n' "$relocs" | grep -c '__ndk1' || true)
+        if [ "$loose" -ne 0 ]; then
+            echo "  ERROR: $name leaves $loose libc++ symbols to the dynamic loader;" \
+                "it must link with ADDON_LINK_FLAGS" >&2
+            return 1
+        fi
+
+        # Bionic versions each export by the release that added it: LIBC_Q is
+        # API 29, LIBC_R is 30, and so on up the alphabet. A strong reference
+        # to anything after $MIN_API's letter fails dlopen on that release; a
+        # weak one resolves to null there and is the caller's to test. [R-Z]
+        # is everything after Q: a literal, right for a MIN_API of 29 and to
+        # be revisited with it.
+        local late
+        late=$("$READELF" --dyn-syms -W "$out" \
+            | awk '$5 == "GLOBAL" && $7 == "UND" && $8 ~ /@LIB[A-Z]*_[R-Z]$/ {print $8}') || return 1
+        if [ -n "$late" ]; then
+            echo "  ERROR: $name needs what Bionic gained after API $MIN_API:" $late >&2
+            return 1
+        fi
+        printf '  ok   %-24s %8s bytes\n' "$name" "$(wc -c < "$out" | tr -d ' ')"
+        return 0
+    fi
+
+    # --- gnu ---------------------------------------------------------------
+    local header needed lib bad dynsyms worst
+    header=$("$READELF" -hW "$out") || return 1
+    if ! printf '%s\n' "$header" | grep -q 'Machine:.*AArch64'; then
+        echo "  ERROR: $name is not AArch64:" >&2
+        printf '%s\n' "$header" | grep -E 'Class:|Machine:' >&2 || true
         return 1
     fi
 
-    # Bionic versions each export by the release that added it: LIBC_Q is API 29,
-    # LIBC_R is 30, and so on up the alphabet. A strong reference to anything
-    # after $MIN_API's letter fails dlopen on that release; a weak one resolves
-    # to null there and is the caller's to test. [R-Z] is everything after Q: a
-    # literal, right for a MIN_API of 29 and to be revisited with it.
-    local late
-    late=$("$READELF" --dyn-syms -W "$out" \
-        | awk '$5 == "GLOBAL" && $7 == "UND" && $8 ~ /@LIB[A-Z]*_[R-Z]$/ {print $8}') || return 1
-    if [ -n "$late" ]; then
-        echo "  ERROR: $name needs what Bionic gained after API $MIN_API:" $late >&2
+    # DT_NEEDED sonames: readelf -d prints "(NEEDED)  Shared library: [x]".
+    needed=$("$READELF" -dW "$out" \
+        | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p') || return 1
+    if ! printf '%s\n' "$needed" | grep -qx 'libc.so.6'; then
+        echo "  ERROR: $name does not link libc.so.6 (DT_NEEDED: $(printf '%s' "$needed" | tr '\n' ' '));" >&2
+        echo "         a glibc addon for the Nix Node must, or it came from the wrong libc" >&2
         return 1
     fi
-    printf '  ok   %-24s %8s bytes\n' "$name" "$(wc -c < "$out" | tr -d ' ')"
+    for lib in $needed; do
+        case "$lib" in
+            libc.so.6|libm.so.6|libdl.so.2|libpthread.so.0|librt.so.1|\
+            libresolv.so.2|libstdc++.so.6|libgcc_s.so.1|ld-linux-aarch64.so.1)
+                ;;
+            libc.so|libm.so|libdl.so|liblog.so|libandroid.so|libstdc++.so)
+                echo "  ERROR: $name links Bionic $lib; glibc ld.so cannot dlopen it" >&2
+                return 1
+                ;;
+            *)
+                echo "  ERROR: $name has unexpected DT_NEEDED $lib (not a Nix-glibc soname)" >&2
+                return 1
+                ;;
+        esac
+    done
+
+    # Bionic contamination in the symbol table: __ndk1 (libc++) or a
+    # Bionic-versioned UND name (@LIBC_Q, @LIBC_R, ...). glibc versions look
+    # like GLIBC_2.17 / GLIBCXX_3.4 and do not match.
+    dynsyms=$("$READELF" --dyn-syms -W "$out") || return 1
+    bad=$(printf '%s\n' "$dynsyms" | grep -E '__ndk1|__android_|@LIB[A-Z]+_[A-Z]' || true)
+    if [ -n "$bad" ]; then
+        echo "  ERROR: $name references Bionic symbols:" >&2
+        printf '%s\n' "$bad" >&2
+        return 1
+    fi
+
+    # No PT_INTERP: dlopen'ed, not exec'ed (see header comment).
+    if "$READELF" -lW "$out" | grep -q 'INTERP'; then
+        echo "  ERROR: $name has a PT_INTERP; a .node addon must be a plain shared object" >&2
+        return 1
+    fi
+
+    # LOAD alignment >= 16 KB. readelf -l LOAD lines end with the Align value,
+    # printed in hex (0x4000) by GNU readelf and decimal by llvm-readelf, so
+    # convert through bash arithmetic, which reads both (a plain -lt would
+    # error on the hex form and silently pass). sort -n on the raw strings is
+    # only a pre-filter; the converted minimum over the LOAD lines is below.
+    local worst_raw worst_dec=0 align a
+    worst_raw=$("$READELF" -lW "$out" | awk '$1 == "LOAD" {print $NF}')
+    for align in $worst_raw; do
+        a=$((align)) || a=0
+        if [ "$worst_dec" -eq 0 ] || [ "$a" -lt "$worst_dec" ]; then worst_dec=$a; fi
+    done
+    if [ -z "$worst_raw" ] || [ "$worst_dec" -lt 16384 ]; then
+        echo "  ERROR: $name LOAD alignment is ${worst_raw:-none} (min $worst_dec);" \
+             "PAGE_SIZE_FLAGS must give 16 KB" >&2
+        return 1
+    fi
+    worst=$worst_dec
+    printf '  ok   %-24s %8s bytes (glibc, libc.so.6)\n' "$name" "$(wc -c < "$out" | tr -d ' ')"
 }
 
 failed=0
@@ -436,8 +662,10 @@ PTY_ADDON_API=7.1.1
 # with PTY_ADDON_API; see pack_pinned() for why it is stated here.
 PTY_ADDON_API_SHA256=b10455d15a977c0cd17a1cb0eb679e03d939f8ef8d4302eb33e1f78dacc71f82
 PTY_SRC=$(fetch node-pty "$PTY_VERSION" "$PTY_SHA256" "$PTY_ADDON_API" "$PTY_ADDON_API_SHA256")
-# Bionic has forkpty() in libc; binding.gyp's -lutil is for glibc only. Compiling
-# directly means simply not passing it, so binding.gyp needs no patching.
+# No -lutil on either target, so binding.gyp needs no patching: on Bionic
+# forkpty() is in libc, and on glibc it has been in libc.so.6 since glibc
+# 2.34 merged libutil (the cross sysroot in CI is far newer). Passing -lutil
+# would link an empty compatibility archive for nothing.
 compile "$PTY_SRC" "$OUTPUT_ROOT/node_modules/node-pty/build/Release/pty.node" \
     src/unix/pty.cc \
     -- -DNODE_ADDON_API_DISABLE_DEPRECATED -DNODE_GYP_MODULE_NAME=pty
@@ -470,9 +698,16 @@ WATCHER_SRC=$(fetch @parcel/watcher "$WATCHER_VERSION" "$WATCHER_SHA256" \
 # compiled in and inert because nothing serves its socket here.
 #
 # CLOCKWAIT_FLAGS because Debounce waits with a timeout, which at API $API is
-# pthread_cond_clockwait, and Android 10 has no such function.
-"$CC" -c -fPIC -O2 -o "$WORK_DIR/cond-clockwait.o" "$SCRIPT_DIR/cond-clockwait.c"
-CLOCKWAIT_FLAGS=(-Wl,--wrap=pthread_cond_clockwait "$WORK_DIR/cond-clockwait.o")
+# pthread_cond_clockwait, and Android 10 has no such function. Android only:
+# glibc has provided pthread_cond_clockwait in libc.so.6 since glibc 2.30,
+# and cond-clockwait.c calls pthread_cond_timedwait_monotonic_np, a
+# Bionic-only name that does not exist in glibc headers at all -- so on the
+# gnu target the wrapper is skipped, not merely unnecessary.
+CLOCKWAIT_FLAGS=()
+if [ "$TARGET_KIND" = android ]; then
+    "$CC" -c -fPIC -O2 -o "$WORK_DIR/cond-clockwait.o" "$SCRIPT_DIR/cond-clockwait.c"
+    CLOCKWAIT_FLAGS=(-Wl,--wrap=pthread_cond_clockwait "$WORK_DIR/cond-clockwait.o")
+fi
 compile "$WATCHER_SRC" "$OUTPUT_ROOT/node_modules/@parcel/watcher/build/Release/watcher.node" \
     src/binding.cc src/Watcher.cc src/Backend.cc src/DirTree.cc src/Glob.cc \
     src/Debounce.cc \
@@ -485,11 +720,19 @@ verify "$OUTPUT_ROOT/node_modules/@parcel/watcher/build/Release/watcher.node" @p
 check_pair @parcel/watcher "$WATCHER_VERSION" "$OUTPUT_ROOT/node_modules/@parcel/watcher/package.json" || failed=1
 
 # @vscode/sqlite3: the workbench's storage engine, and what the Copilot CLI
-# session store opens through the embedder. The glibc build fails dlopen on
-# libstdc++.so.6, which surfaces as Copilot's "(modelSelectionFailed)", an
-# error three layers from its cause. Bundles SQLite itself: the amalgamation
-# compiles as C, the addon as C++, so this block is two-phase where the others
-# are one call.
+# session store opens through the embedder. Recompiled here (not replaced by
+# a published prebuild) because the published linux-arm64 glibc build is
+# built for the Node major VS Code 1.141.2 declares (24), and a Node 24
+# NODE_MODULE_VERSION addon is rejected by the Nix Node 22 that loads it --
+# at server-main startup this one is imported statically, so a load failure
+# here is the reported "server never starts", not a degraded feature. On the
+# gnu target it links the Nix profile's glibc/libstdc++ family with
+# -static-libstdc++ (see ADDON_LINK_FLAGS), so Copilot's old
+# "(modelSelectionFailed)" three-layers-from-cause symptom cannot recur from a
+# missing libstdc++.so.6 either. Bundles SQLite itself: the amalgamation
+# compiles as C, the addon as C++, so this block is two-phase where the
+# others are one call. The C compile needs no target flags beyond the cross
+# compiler (-fPIC, defines): sqlite3.c has no Bionic/glbc divergence.
 echo ""
 echo "@vscode/sqlite3..."
 SQLITE_VERSION=5.1.12-vscode
@@ -539,12 +782,19 @@ check_pair @vscode/sqlite3 "$SQLITE_VERSION" \
 
 # zeromq: the messaging addon the Jupyter extension carries, built for an
 # extension this app does not bundle. ms-toolsai.jupyter from Open VSX ships
-# zeromq 6.0.0-beta.16 with prebuilds for glibc and musl only; under this Node
-# process.platform is "android", so its loader finds none, and the extension
-# falls back to starting a Jupyter server. That route asks to pip install
-# jupyter and notebook, which cannot build here, and the server it would start
-# cannot exec its console scripts from filesDir anyway. With this addon loaded
-# the extension talks to an ipykernel directly instead.
+# zeromq 6.0.0-beta.16 with prebuilds for glibc and musl only, built for the
+# Node major upstream targets (24) -- not the Nix Node 22 that loads it here,
+# whose NODE_MODULE_VERSION (127) rejects them. (Under the old Bionic build
+# process.platform was also "android", so its loader found no prebuild at
+# all; under the Nix Node it finds glibc ones and they still ABI-reject.)
+# Without a matching addon the extension falls back to starting a Jupyter
+# server, which asks to pip install jupyter and notebook -- builds that
+# cannot run here, started by console scripts that cannot exec from
+# filesDir. With this addon loaded the extension talks to an ipykernel
+# directly instead. Cost, for the record: this is the only stage that needs
+# CMake and a from-source libzmq cross build (minutes on the runner); it is
+# kept because dropping it silently breaks Jupyter, which is the ZEROMQ_
+# PREBUILD contract Environment.kt publishes.
 #
 # Written outside the server tree. The JS that loads it lives in the
 # user-installed extension, so there is no package.json here to pair it with,
@@ -560,7 +810,8 @@ check_pair @vscode/sqlite3 "$SQLITE_VERSION" \
 # the notices are copied beside the addon for that reason. It is configured
 # with CMake options only and not patched; a patched libzmq would have to carry
 # the same exception. CURVE is off: Jupyter signs its messages with HMAC and
-# does not use it, and its allocator does not compile against NDK r30's libc++.
+# does not use it (on the android path its allocator also does not compile
+# against NDK r30's libc++; on gnu it would additionally drag in libsodium).
 echo ""
 echo "zeromq..."
 ZEROMQ_VERSION=6.0.0-beta.16
@@ -592,7 +843,8 @@ fi
 
 # Unpacked, configured and built from scratch on every run. The CMake cache
 # records the toolchain file's absolute path, and CI and a local checkout use
-# different NDKs, so a reused build directory would build with the wrong one.
+# different toolchains, so a reused build directory would build with the
+# wrong one.
 LIBZMQ_SRC="$WORK_DIR/src/libzmq-$LIBZMQ_REV"
 LIBZMQ_BUILD="$WORK_DIR/libzmq-build"
 LIBZMQ_PREFIX="$WORK_DIR/libzmq-install"
@@ -600,9 +852,42 @@ rm -rf "$LIBZMQ_SRC" "$LIBZMQ_BUILD" "$LIBZMQ_PREFIX"
 tar xzf "$LIBZMQ_TGZ" -C "$WORK_DIR/src"
 # CMAKE_POLICY_VERSION_MINIMUM because libzmq still declares a 2.8 minimum,
 # which CMake 4 refuses to configure; CMake 3.x ignores the variable.
+#
+# Toolchain per target. android: the NDK's file, as before. gnu: a small
+# generated file naming Linux/aarch64 and this script's cross compilers
+# (resolved to absolute paths, since CMake caches them; a compiler value
+# with arguments such as "clang --target=..." is therefore NOT supported
+# for libzmq -- the apt wrappers are single programs). No CMAKE_SYSROOT:
+# the cross gcc carries its own glibc sysroot. STATIC_LIBRARY try-compile
+# keeps libzmq's feature probes from trying to RUN an aarch64 binary on the
+# x86_64 runner.
+ZMQ_CMAKE_TOOLCHAIN_ARGS=()
+if [ "$TARGET_KIND" = android ]; then
+    ZMQ_CMAKE_TOOLCHAIN_ARGS=(
+        -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake"
+        -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API"
+    )
+else
+    CC_ABS="$(command -v "$CC" 2>/dev/null || echo "$CC")"
+    CXX_ABS="$(command -v "$CXX" 2>/dev/null || echo "$CXX")"
+    mkdir -p "$WORK_DIR/cmake"
+    cat > "$WORK_DIR/cmake/aarch64-linux-gnu.toolchain.cmake" <<EOF
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_C_COMPILER "$CC_ABS")
+set(CMAKE_CXX_COMPILER "$CXX_ABS")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+EOF
+    ZMQ_CMAKE_TOOLCHAIN_ARGS=(
+        -DCMAKE_TOOLCHAIN_FILE="$WORK_DIR/cmake/aarch64-linux-gnu.toolchain.cmake"
+    )
+fi
 "$CMAKE" -S "$LIBZMQ_SRC" -B "$LIBZMQ_BUILD" \
-    -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API" \
+    "${ZMQ_CMAKE_TOOLCHAIN_ARGS[@]}" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_INSTALL_PREFIX="$LIBZMQ_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -651,25 +936,32 @@ cp "$LIBZMQ_SRC/AUTHORS" "$ZEROMQ_OUTPUT/libzmq-AUTHORS"
 cp "$ZEROMQ_SRC/node_modules/node-addon-api/LICENSE.md" "$ZEROMQ_OUTPUT/node-addon-api-LICENSE.md"
 
 # @vscode/spdlog, the file logger, and the one addon here that is replaced
-# rather than rebuilt. Its published spdlog.node links libstdc++.so.6, which
-# Bionic does not have and nothing in this repo bundles, so the dlopen fails on
-# every device this ships to. The cost is invisible from the failure: the
-# server's SpdLogLogger catches the import error, keeps every message in an
-# in-memory buffer that only the addon-loaded path ever drains, and reports
-# nothing, so no server, ptyHost, agentHost or extension-host log file is ever
-# written, and the buffer grows for the life of the Node process.
+# rather than rebuilt. UNAFFECTED by the gnu/android split below it in this
+# file: it ships no ELF either way. Historically its published spdlog.node
+# linked libstdc++.so.6, which Bionic does not have, so the dlopen failed on
+# every device -- and the cost was invisible from the failure: the server's
+# SpdLogLogger catches the import error, keeps every message in an in-memory
+# buffer that only the addon-loaded path ever drains, and reports nothing,
+# so no server, ptyHost, agentHost or extension-host log file is ever
+# written, and the buffer grows for the life of the Node process. Under the
+# Nix glibc Node that published addon would now load (libstdc++.so.6 is in
+# the profile) -- with the wrong NODE_MODULE_VERSION, being built for Node
+# 24. Rebuilding it for 22 is possible; the shim is kept deliberately
+# instead, for the reasons that were already sufficient under Bionic and
+# still are:
 #
-# Replaced rather than rebuilt because spdlog's value is fast async C++ logging
-# and what the server asks of it here is appending lines to a file. The JS below
-# does that with no third-party C++ tree in the build, no NODE_MODULE_VERSION to
-# keep paired against libnode.so, and 650 KB less ELF in the APK.
+# Replaced rather than rebuilt because spdlog's value is fast async C++
+# logging and what the server asks of it here is appending lines to a file.
+# The JS below does that with no third-party C++ tree in the build, no
+# NODE_MODULE_VERSION to keep paired against the runtime, no DT_NEEDED for
+# verify() to argue about on either target, and 650 KB less ELF in the APK.
 #
-# Replaced outright rather than wrapped, for two reasons. On the only platform
-# this tree ships to the native branch of a "try native, fall back to JS"
-# wrapper can never be taken, so it is dead code that still has to be reasoned
-# about; and a runtime choice leaves nothing in the artifact saying which logger
-# is live, where a build-time replacement can be read off the tree. The .node is
-# deleted with it so nothing keeps a loader that cannot run, which also empties
+# Replaced outright rather than wrapped, for two reasons. A runtime
+# "try native, fall back to JS" choice leaves nothing in the artifact saying
+# which logger is live, where a build-time replacement can be read off the
+# tree; and the native branch would be dead code on the android target and
+# an ABI gamble on the gnu one. The .node is deleted with it so nothing
+# keeps a loader that answers to a different Node major, which also empties
 # the "CANNOT help: spdlog.node needs libstdc++.so.6" line that
 # build-glibc-shim.sh --scan prints, instead of teaching readers to skip it.
 echo ""
@@ -686,9 +978,12 @@ else
 //
 // Installed by scripts/build-native-addons.sh, which also deletes
 // build/Release/spdlog.node. Do not restore the published index.js: it loads
-// that addon, the addon links libstdc++.so.6, and Bionic has no libstdc++, so
-// the load fails on every device. The server catches that failure and buffers
-// log messages in memory forever instead, writing no log file at all.
+// that addon, which is built for a different Node major than the runtime
+// that loads it here (and, under the old Bionic build, linked a
+// libstdc++.so.6 Bionic does not have, so the load failed on every device;
+// the server catches that failure and buffers log messages in memory
+// forever instead, writing no log file at all). This shim is kept on
+// purpose on both targets: no ABI to pair, no ELF to verify.
 //
 // Covers the surface the packaged bundles call and no more. spdlog's pattern
 // language is NOT parsed: the server asks for one fixed pattern or for none,

@@ -111,7 +111,7 @@ class TerminalShellPathTest {
     inner class ShellVariableTest {
 
         @Test
-        fun `SHELL names the nix login when a nix bootstrap is installed`() {
+        fun `SHELL names the profile bash even when a nix bootstrap login exists`() {
             seedLogin()
             seedBash()
 
@@ -119,8 +119,13 @@ class TerminalShellPathTest {
 
             assertTrue(shell != null && shell.isNotEmpty(), "SHELL must be set")
             assertEquals(
-                "login", File(shell!!).name,
-                "with a nix bootstrap the terminal enters through its login script; got $shell"
+                "bash", File(shell!!).name,
+                "the server already runs inside proot; naming login would nest proot " +
+                    "inside itself and terminals would die; got $shell"
+            )
+            assertEquals(
+                File(tempDir, "usr/seeded-profile/bin/bash").absolutePath, shell,
+                "SHELL is the guest profile bash, not the host login entry; got $shell",
             )
         }
 
@@ -158,15 +163,20 @@ class TerminalShellPathTest {
     inner class TerminalProfileTest {
 
         @Test
-        fun `the nix profile path names the bootstrap login`() {
+        fun `the nix profile path names the guest profile bash, not the login`() {
             seedLogin()
             seedBash()
             createDefaultSettings()
 
             val path = profilePath()
             assertEquals(
-                "login", File(path).name,
-                "with a nix bootstrap the default profile enters through login; got $path"
+                "bash", File(path).name,
+                "the default terminal runs inside the server guest; naming login " +
+                    "would nest proot inside itself; got $path"
+            )
+            assertEquals(
+                File(tempDir, "usr/seeded-profile/bin/bash").absolutePath, path,
+                "the nix profile names the seeded farm bash; got $path",
             )
         }
 
@@ -202,8 +212,8 @@ class TerminalShellPathTest {
                 "the bash profile keeps naming farm bash on a Nix install; got $bashPath",
             )
             assertEquals(
-                "login", File(profilePath()).name,
-                "the nix profile still enters through login; got ${profilePath()}",
+                "bash", File(profilePath()).name,
+                "the nix profile names the guest bash, never the host login entry; got ${profilePath()}",
             )
         }
 

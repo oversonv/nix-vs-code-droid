@@ -60,6 +60,14 @@ writeText "login-inner" ''
     if [ "$#" -eq 0 ]; then exec env bash; fi  # otherwise it will be a limited bash that came with Nix
   ''}
 
+  # FORK (vscodroid.nixos): scrub Bionic loader vars inherited from the
+  # host spawn environment. Glibc ld.so only warns-and-ignores them, but
+  # LD_LIBRARY_PATH=$filesDir/usr/lib is searched before DT_RUNPATH and
+  # would shadow Nix store libs on any SONAME collision; LD_PRELOAD names
+  # a Bionic interceptor the guest cannot load. Nix tools carry RUNPATH.
+  unset LD_PRELOAD
+  export LD_LIBRARY_PATH=""
+
   usershell="${userShell}"
   if [ "$#" -gt 0 ]; then  # if script is not called from within Nix-on-Droid app
     exec env "$@"

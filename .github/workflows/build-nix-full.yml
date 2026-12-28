@@ -160,9 +160,20 @@ jobs:
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           printf '22.24.0\n' > android/app/src/main/jniLibs/arm64-v8a/.libnode-version
 
+      # The server runs inside proot under the Nix glibc Node 22, so its
+      # addons must be glibc aarch64-linux-gnu, not Bionic: cross-compile
+      # with the distro gcc on this x86_64 runner. (The NDK above is still
+      # installed for the Gradle/JNI build; the addon step no longer uses
+      # it, and NATIVE_ADDONS_TARGET=gnu says so explicitly rather than
+      # relying on the script's auto-detection.)
+      - name: Install glibc aarch64 cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
       - name: Build native addons
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+          NATIVE_ADDONS_TARGET: gnu
         run: bash scripts/build-native-addons.sh
 
       - name: Verify debug keystore
