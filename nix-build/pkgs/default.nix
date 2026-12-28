@@ -97,7 +97,7 @@ let
     [ -n "$__NOD_SESS_INIT_SOURCED" ] && return
     export __NOD_SESS_INIT_SOURCED=1
     _nod_seeded_profile="${modules.config.build.installationDir}/seeded-profile"
-    export PATH="$_nod_seeded_profile/bin:$PATH"
+    export PATH="$_nod_seeded_profile/bin:${targetPkgs.coreutils}/bin:$PATH"
     if [ -e "$_nod_seeded_profile/etc/profile.d/nix.sh" ]; then
       . "$_nod_seeded_profile/etc/profile.d/nix.sh"
     fi

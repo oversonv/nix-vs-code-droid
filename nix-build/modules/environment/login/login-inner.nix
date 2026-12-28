@@ -57,12 +57,12 @@ writeText "login-inner" ''
     # with no arguments, so host spawns with arguments reach the dispatch
     # below and run the requested command instead of an interactive bash;
     # an interactive login with no args still gets bash.
-    if [ "$#" -eq 0 ]; then exec /usr/bin/env bash; fi  # otherwise it will be a limited bash that came with Nix
+    if [ "$#" -eq 0 ]; then exec env bash; fi  # otherwise it will be a limited bash that came with Nix
   ''}
 
   usershell="${userShell}"
   if [ "$#" -gt 0 ]; then  # if script is not called from within Nix-on-Droid app
-    exec /usr/bin/env "$@"
+    exec env "$@"
   elif [ -d "$usershell" ]; then
     echo "Cannot execute shell '${userShell}', it is a directory."
     echo "You should point 'user.shell' to the exact binary."

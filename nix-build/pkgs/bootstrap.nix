@@ -21,6 +21,16 @@ runCommand "bootstrap" { PROOT_NO_SECCOMP = 1; } ''
 
   install -D -m 0755 ${prootTermux}/bin/proot-static $out/bin/proot-static
 
+  # FORK (vscodroid.nixos): the guest /usr is bound from $out/usr, which
+  # upstream leaves with only lib/login-inner -- /usr/bin/env is created
+  # by activation (links.nix) on a real switch, not shipped in the
+  # bootstrap zip. Without it every login-inner dispatch fails with
+  # "/usr/bin/env: No such file or directory" (exit 127, observed on
+  # device). Ship it here: coreutils env from the seeded closure's
+  # target package set (config.environment.usrBinEnv), recreated by the
+  # installer via SYMLINKS.txt like every other guest symlink.
+  ln --symbolic ${config.environment.usrBinEnv} $out/usr/bin/env
+
   cp ${config.environment.files.login} $out/bin/login
   cp ${config.environment.files.loginInner} $out/usr/lib/login-inner
 
