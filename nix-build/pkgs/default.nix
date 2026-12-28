@@ -161,6 +161,7 @@ let
     bootstrap = callPackage ./bootstrap.nix {
       inherit seededClosure seededSessionInit;
       pkgsStatic = pkgs.pkgsStatic;
+      targetCoreutilsEnv = "${targetPkgs.coreutils}/bin/env";
       inherit system nativeSystem;
       seededTop = pkgs.lib.concatStringsSep " " (map (p: "${p}") seededPackages);
     };

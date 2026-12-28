@@ -1169,7 +1169,14 @@ case " ${'$'}{NODE_OPTIONS-} " in
     *) export NODE_OPTIONS="--require=$platformFix${'$'}{NODE_OPTIONS:+ ${'$'}NODE_OPTIONS}" ;;
 esac
 """
-    val content = BASH_ENV_HEADER + preload + npmBashFunctions() + claudeBashFunction() +
+    // Bundled npm-cli.js exists only in the legacy extracted tree. On a Nix
+    // install there is none, and npmBashFunctions() would shadow the working
+    // profile npm with a function pointing at a missing module in every
+    // non-interactive guest shell (tasks, extension bash -c). Gate exactly
+    // like createNpmWrappersImpl does.
+    val bundledNpm = File(context.filesDir, "usr/lib/node_modules/npm/bin/npm-cli.js").isFile
+    val npmFunctions = if (bundledNpm) npmBashFunctions() else ""
+    val content = BASH_ENV_HEADER + preload + npmFunctions + claudeBashFunction() +
         pipBashFunctions() + sshBashFunction() + scpBashFunction() + sftpBashFunction() + """
 
 # On-demand toolchain env vars
