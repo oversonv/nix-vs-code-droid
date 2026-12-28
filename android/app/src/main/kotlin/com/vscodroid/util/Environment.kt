@@ -403,8 +403,19 @@ object Environment {
      */
     fun getHostToolCommand(context: Context, toolPath: String): List<String> {
         val login = File(context.filesDir, "usr/bin/login")
-        return if (login.isFile) listOf(login.absolutePath, toolPath)
-        else listOf(toolPath)
+        if (!login.isFile) return listOf(toolPath)
+        // The tool path must be resolvable INSIDE the guest. Seeded farm
+        // entries are absolute /nix/store symlinks in the guest view, but
+        // their filesDir-prefixed spellings are dangling on the host and
+        // proot does not translate a host-absolute seeded path into the
+        // guest store (no -r, host root is visible, so the farm path
+        // itself resolves, but its /nix/store target only exists behind
+        // the /nix bind when the path goes through the bind mount point,
+        // not through $filesDir/usr/seeded-profile/... -> /nix/store).
+        // Pass the bare tool NAME and let login-inner's seeded PATH
+        // (seeded-profile/bin first) resolve it via env.
+        val toolName = File(toolPath).name
+        return listOf(login.absolutePath, toolName)
     }
 
     fun getServerScript(context: Context): String =
