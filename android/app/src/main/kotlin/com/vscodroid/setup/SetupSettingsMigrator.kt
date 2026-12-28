@@ -517,19 +517,21 @@ internal fun FirstRunSetup.writeDefaultSettings(): Boolean {
  * sibling's `path`, are never reached.
  */
 private val LEGACY_BASH_PROFILE_PATH = Regex(
-    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?"bash"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:bash|login))\""""
+    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?"bash"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:bash|login)|/system/bin/sh)\""""
 )
 
 /**
  * The Nix terminal profile's path, same anchoring rule: only a value this
  * app wrote is refreshed — a `nativeLibraryDir` library value, or a filesDir
- * `usr/bin/login`/`usr/bin/bash` under either data-dir spelling — and a path
- * the user chose themselves is left alone. Repointed to
- * `Environment.getTerminalShellPath` (the Nix bootstrap `login` when present,
+ * `usr/bin/login`/`usr/bin/bash` under either data-dir spelling, or the
+ * `/system/bin/sh` fallback older releases wrote when they checked the Nix
+ * profile bash with File.exists() and the dangling host-side /nix/store link
+ * said false — and a path the user chose themselves is left alone. Repointed
+ * to `Environment.getTerminalShellPath` (the guest profile bash when present,
  * else the bash fallback).
  */
 private val NIX_PROFILE_PATH = Regex(
-    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?"nix"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:login|bash))\""""
+    """("terminal\.integrated\.profiles\.linux"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?"nix"\s*:\s*\{[^{}]*?"path"\s*:\s*)"(?:/data/app/[^"]*|/data/(?:user/0|data)/[^"]*/files/usr/bin/(?:login|bash)|/system/bin/sh)\""""
 )
 
 /**

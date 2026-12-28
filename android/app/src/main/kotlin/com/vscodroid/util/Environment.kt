@@ -742,7 +742,21 @@ object Environment {
      */
     fun getBashProfilePath(context: Context): String {
         val bash = File(getProfileToolPath(context, "bash"))
-        return if (bash.exists()) bash.absolutePath else "/system/bin/sh"
+        // lstat, not exists(): a Nix profile entry is a symlink to an absolute
+        // /nix/store/... target that only exists inside proot. On the host
+        // File.exists() follows the link, finds no /nix/store, and answers
+        // false -- which silently sent every Nix install to /system/bin/sh
+        // (Android mksh, no .bashrc, bare "$PWD $" prompt) instead of the
+        // profile bash with the app's green prompt block. The terminal is
+        // spawned inside the guest, where the link target resolves; the link
+        // itself is visible to the host, and lstat sees it.
+        val present = try {
+            Os.lstat(bash.absolutePath)
+            true
+        } catch (e: Exception) {
+            false
+        }
+        return if (present) bash.absolutePath else "/system/bin/sh"
     }
 
     /**

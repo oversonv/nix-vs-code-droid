@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Both places the bundled shell is named have to name the symlink, not the
@@ -144,6 +145,39 @@ class TerminalShellPathTest {
             assertEquals(
                 File(tempDir, "usr/seeded-profile/bin/bash").absolutePath, shell,
                 "with no login the fallback is the seeded farm bash, not a bundled symlink; got $shell",
+            )
+        }
+
+        @Test
+        fun `a dangling Nix store symlink still names the profile bash, not the system shell`() {
+            // Profile entries are symlinks to absolute /nix/store targets that
+            // only exist inside proot. From the host, File.exists() follows the
+            // link, sees no target, and used to fall back to /system/bin/sh
+            // (mksh: no .bashrc prompt, bare "$PWD $" prompt). lstat sees the
+            // link itself, which is what the guest needs to execute.
+            val bash = File(tempDir, "usr/seeded-profile/bin/bash").apply {
+                parentFile.mkdirs()
+                Files.createSymbolicLink(
+                    toPath(),
+                    File("/nix/store/00000000000000000000000000000000-bash/bin/bash").toPath(),
+                )
+            }
+
+            assertEquals(
+                bash.absolutePath,
+                Environment.buildProcessEnvironment(context, 1234)["SHELL"],
+                "the host-side dangling link must be treated as the installed guest bash",
+            )
+            createDefaultSettings()
+            assertEquals(
+                bash.absolutePath,
+                profilePath(),
+                "the terminal profile must point at bash so .bashrc sets the green prompt",
+            )
+            assertEquals(
+                bash.absolutePath,
+                bashProfilePath(),
+                "the bash terminal profile must not fall back to /system/bin/sh",
             )
         }
 

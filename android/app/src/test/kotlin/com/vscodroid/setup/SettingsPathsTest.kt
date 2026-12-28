@@ -111,6 +111,36 @@ class SettingsPathsTest {
             requireNotNull(result) { "a stale git path alone must trigger a rewrite" }
             assertTrue(result.contains(""""git.path": "$git""""))
         }
+
+        @Test
+        fun `refreshes the old system shell fallback to the guest profile shells`() {
+            // Builds before the lstat fix checked File(bash).exists() from the
+            // host; the profile symlink's /nix/store target does not exist
+            // there, so default settings were written with /system/bin/sh for
+            // both profiles (mksh, no .bashrc, bare prompt). Those installs
+            // must be repointed on launch once the profile bash is visible.
+            val before = """
+                {
+                    "terminal.integrated.profiles.linux": {
+                        "nix": {
+                            "path": "/system/bin/sh",
+                            "args": []
+                        },
+                        "bash": {
+                            "path": "/system/bin/sh",
+                            "args": []
+                        }
+                    },
+                    "git.path": "$git"
+                }
+            """.trimIndent()
+
+            val result = requireNotNull(refreshManagedPaths(before, shell, git, wrapper, python, bashProfile)) {
+                "/system/bin/sh profiles must be rewritten once profile bash is available"
+            }
+            assertTrue(result.contains(""""path": "$shell""""), "nix profile not migrated:\n$result")
+            assertTrue(result.contains(""""path": "$bashProfile""""), "bash profile not migrated:\n$result")
+        }
     }
 
     @Nested
